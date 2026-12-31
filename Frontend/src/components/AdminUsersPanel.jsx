@@ -7,6 +7,7 @@ import {
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import { apiAdminListUsers, apiAdminCreateUser, apiAdminUpdateUser, apiAdminDeleteUser } from '../api';
+import { samePerson } from '../nameUtils';
 
 const ALL_ROLES = [
   { key: 'scholar', label: 'Scholar' },
@@ -20,7 +21,7 @@ const ALL_ROLES = [
 ];
 const GROUPS = ['FLABS', 'E&T', 'Management', 'B.Arch', 'ALL'];
 
-export default function AdminUsersPanel({ supervisors = [] }) {
+export default function AdminUsersPanel({ supervisors = [], scholars = [], onRefreshData }) {
   const [users, setUsers] = useState([]);
   const [search, setSearch] = useState('');
   const [filterGroup, setFilterGroup] = useState('');
@@ -38,6 +39,7 @@ export default function AdminUsersPanel({ supervisors = [] }) {
   const [supName, setSupName] = useState('');
   const [schMode, setSchMode] = useState('Full-time');
   const [schYear, setSchYear] = useState(2026);
+  const [schRecId, setSchRecId] = useState(null);
 
   const load = async () => {
     const data = await apiAdminListUsers();
@@ -61,19 +63,33 @@ export default function AdminUsersPanel({ supervisors = [] }) {
   const handleOpenAdd = () => {
     setEditId(null);
     setFullName(''); setEmail(''); setEmpOrReg(''); setGroup('FLABS'); setDept('');
-    setRoles([]); setSupName(''); setSchMode('Full-time'); setSchYear(2026); setErr('');
+    setRoles([]); setSupName(''); setSchMode('Full-time'); setSchYear(2026); setSchRecId(null); setErr('');
     setOpen(true);
   };
 
   const handleOpenEdit = (u) => {
+    const uGroup = u.institution_group || 'FLABS';
+    const rec = scholars.find(
+      (s) =>
+        (u.scholar_record_id && s.id === u.scholar_record_id) ||
+        (u.register_number && s.register_number && String(s.register_number).trim().toUpperCase() === String(u.register_number).trim().toUpperCase())
+    );
+    const matchingSup = rec?.supervisor_name
+      ? supervisors.find((sp) => (uGroup === 'ALL' || sp.business_unit === uGroup) && samePerson(sp.supervisor_name, rec.supervisor_name))
+      : null;
+
     setEditId(u.id);
     setFullName(u.full_name || '');
     setEmail(u.email || '');
     setEmpOrReg(u.employee_id || u.register_number || '');
-    setGroup(u.institution_group || 'FLABS');
+    setGroup(uGroup);
     setDept(u.department || '');
     setRoles((u.roles || []).map((r) => r.role));
-    setSupName(''); setSchMode('Full-time'); setSchYear(2026); setErr('');
+    setSupName(matchingSup ? matchingSup.supervisor_name : (rec?.supervisor_name || ''));
+    setSchMode(rec?.category || 'Full-time');
+    setSchYear(rec?.year_of_enrollment || rec?.year || 2026);
+    setSchRecId(u.scholar_record_id || rec?.id || null);
+    setErr('');
     setOpen(true);
   };
 
@@ -96,6 +112,7 @@ export default function AdminUsersPanel({ supervisors = [] }) {
         supervisor_name: supName || null,
         scholar_mode: schMode,
         scholar_year: Number(schYear) || 2026,
+        scholar_record_id: schRecId || null,
       };
       if (editId) {
         await apiAdminUpdateUser(editId, payload);
@@ -104,6 +121,7 @@ export default function AdminUsersPanel({ supervisors = [] }) {
       }
       setOpen(false);
       await load();
+      if (onRefreshData) onRefreshData();
     } catch (ex) {
       setErr(ex.message);
     }

@@ -1,14 +1,13 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Box, Grid, Card, CardContent, CardActionArea, Typography, Chip, Paper,
   FormControl, InputLabel, Select, MenuItem, TextField, Table, TableBody,
-  TableCell, TableContainer, TableHead, TableRow, Button, Link
+  TableCell, TableContainer, TableHead, TableRow, TablePagination, Button, Link
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { getDeptOrderIndex } from '../scopeData';
+import { normName, samePerson } from '../nameUtils';
 import { KpiCard, TrendBarChart, DeptComparisonChart } from './ChartsAndCards';
-
-const normName = (n) => (n || '').toLowerCase().replace(/^(dr\.?|prof\.?|mr\.?|mrs\.?|ms\.?)\s*/i, '').replace(/[^a-z0-9]/g, '');
 
 function desigRank(d) {
   const s = (d || '').toLowerCase();
@@ -31,9 +30,22 @@ export default function DashboardContent({ section, setSection, selectedNode, on
   const [year, setYear] = useState(2026);
   const [search, setSearch] = useState('');
   const [selectedSupervisor, setSelectedSupervisor] = useState(null);
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(50);
+  const [fundedView, setFundedView] = useState('funded');
 
   const groupKey = selectedNode?.type === 'group' ? selectedNode.key : selectedNode?.type === 'dept' ? selectedNode.groupKey : null;
   const deptName = selectedNode?.type === 'dept' ? selectedNode.label : null;
+
+  useEffect(() => {
+    setPage(0);
+  }, [section, year, groupKey, deptName, search, fundedView]);
+
+  useEffect(() => {
+    setFundedView('funded');
+    setSelectedSupervisor(null);
+    setSearch('');
+  }, [section, groupKey, deptName]);
 
   const filterByScope = (arr, targetYear = year, isCumulative = false) => {
     return (arr || []).filter((r) => {
@@ -240,8 +252,7 @@ export default function DashboardContent({ section, setSection, selectedNode, on
 
   // Supervisor Detail Drill-down (7 clean columns)
   if (section === 'people' && selectedSupervisor) {
-    const supNorm = normName(selectedSupervisor.supervisor_name);
-    const assigned = scholars.filter((sc) => normName(sc.supervisor_name) === supNorm);
+    const assigned = scholars.filter((sc) => samePerson(sc.supervisor_name, selectedSupervisor.supervisor_name));
     const raw = selectedSupervisor.raw_data || {};
     const maxCap = raw['Maximum Scholar Capacity'] || raw.max_capacity || 8;
     const avail = Math.max(0, Number(maxCap) - assigned.length);
@@ -443,7 +454,7 @@ export default function DashboardContent({ section, setSection, selectedNode, on
             </TableHead>
             <TableBody>
               {sortedSups.map((s) => {
-                const cnt = scholars.filter((sc) => normName(sc.supervisor_name) === normName(s.supervisor_name)).length;
+                const cnt = scholars.filter((sc) => samePerson(sc.supervisor_name, s.supervisor_name)).length;
                 const raw = s.raw_data || {};
                 const maxCap = Number(raw['Maximum Scholar Capacity'] || raw.max_capacity || 8);
                 const avail = Math.max(0, maxCap - cnt);
@@ -499,15 +510,28 @@ export default function DashboardContent({ section, setSection, selectedNode, on
       ],
     },
     funded: {
-      arr: funded,
-      rawAll: data.funded_projects,
+      arr: fundedView === 'consultancy' ? consultancy : funded,
+      rawAll: fundedView === 'consultancy' ? data.consultancy_projects : data.funded_projects,
       kpis: [
-        ['FUNDED PROJECTS', funded.length, 'Sanctioned projects', '#eab308'],
-        ['CONSULTANCY PROJECTS', consultancy.length, 'Industry consultancy', '#10b981'],
+        [
+          'FUNDED PROJECTS',
+          funded.length,
+          fundedView === 'funded' ? 'Sanctioned projects (Viewing)' : 'Sanctioned projects',
+          '#eab308',
+          () => setFundedView('funded'),
+        ],
+        [
+          'CONSULTANCY PROJECTS',
+          consultancy.length,
+          fundedView === 'consultancy' ? 'Industry consultancy (Viewing)' : 'Industry consultancy',
+          '#10b981',
+          () => setFundedView('consultancy'),
+        ],
       ],
     },
   }[section];
 
+  const isConsultancyTable = section === 'funded' && fundedView === 'consultancy';
   const activeRows = sortByDept(secCfg.arr).filter((r) => !search || JSON.stringify(r).toLowerCase().includes(search.toLowerCase()));
   const kpiColMd = 12 / secCfg.kpis.length;
 
@@ -517,29 +541,54 @@ export default function DashboardContent({ section, setSection, selectedNode, on
       <Grid container spacing={2} sx={{ mb: 3 }}>
         {secCfg.kpis.map((k) => (
           <Grid size={{ xs: 12, sm: 6, md: kpiColMd }} key={k[0]}>
-            <KpiCard label={k[0]} value={k[1]} note={k[2]} accentColor={k[3]} />
+            <KpiCard label={k[0]} value={k[1]} note={k[2]} accentColor={k[3]} onClick={k[4]} />
           </Grid>
         ))}
       </Grid>
 
       <Grid container spacing={2.5} sx={{ mb: 3 }}>
-        <Grid size={{ xs: 12, md: 5 }}><TrendBarChart title="3-Year Trend" data={makeTrend(secCfg.rawAll)} barColor="#0ea5e9" /></Grid>
+        <Grid size={{ xs: 12, md: 5 }}><TrendBarChart title={isConsultancyTable ? 'Consultancy (3-Year Trend)' : '3-Year Trend'} data={makeTrend(secCfg.rawAll)} barColor="#0ea5e9" /></Grid>
         <Grid size={{ xs: 12, md: 7 }}><DeptComparisonChart items={makeDeptComparison(secCfg.arr)} barColor="#10b981" /></Grid>
       </Grid>
 
       <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #e2e8f0', borderRadius: 2.5 }}>
         <Table size="small">
           <TableHead sx={{ bgcolor: '#f8fafc' }}>
-            <TableRow>
-              <TableCell><b>YEAR</b></TableCell>
-              <TableCell><b>DEPARTMENT</b></TableCell>
-              <TableCell><b>TITLE / NAME</b></TableCell>
-              <TableCell><b>AUTHOR / PI / FACULTY</b></TableCell>
-              <TableCell><b>DETAILS</b></TableCell>
-            </TableRow>
+            {isConsultancyTable ? (
+              <TableRow>
+                <TableCell><b>YEAR</b></TableCell>
+                <TableCell><b>DEPARTMENT</b></TableCell>
+                <TableCell><b>PROJECT TITLE</b></TableCell>
+                <TableCell><b>FACULTY</b></TableCell>
+                <TableCell><b>CLIENT / AGENCY</b></TableCell>
+                <TableCell><b>AMOUNT</b></TableCell>
+                <TableCell><b>STATUS</b></TableCell>
+              </TableRow>
+            ) : (
+              <TableRow>
+                <TableCell><b>YEAR</b></TableCell>
+                <TableCell><b>DEPARTMENT</b></TableCell>
+                <TableCell><b>TITLE / NAME</b></TableCell>
+                <TableCell><b>AUTHOR / PI / FACULTY</b></TableCell>
+                <TableCell><b>DETAILS</b></TableCell>
+              </TableRow>
+            )}
           </TableHead>
           <TableBody>
-            {activeRows.slice(0, 200).map((r) => (
+            {(rowsPerPage > 0
+              ? activeRows.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage)
+              : activeRows
+            ).map((r) => isConsultancyTable ? (
+              <TableRow key={r.id} hover>
+                <TableCell>{r.year}</TableCell>
+                <TableCell>{r.department}</TableCell>
+                <TableCell sx={{ fontWeight: 600 }}>{r.project_title}</TableCell>
+                <TableCell>{r.faculty_name || '—'}</TableCell>
+                <TableCell>{r.client_name || r.funding_agency || '—'}</TableCell>
+                <TableCell>{r.amount || '—'}</TableCell>
+                <TableCell>{r.status || '—'}</TableCell>
+              </TableRow>
+            ) : (
               <TableRow key={r.id} hover>
                 <TableCell>{r.year}</TableCell>
                 <TableCell>{r.department}</TableCell>
@@ -550,6 +599,18 @@ export default function DashboardContent({ section, setSection, selectedNode, on
             ))}
           </TableBody>
         </Table>
+        <TablePagination
+          component="div"
+          count={activeRows.length}
+          page={page}
+          onPageChange={(_, newPage) => setPage(newPage)}
+          rowsPerPage={rowsPerPage}
+          onRowsPerPageChange={(e) => {
+            setRowsPerPage(parseInt(e.target.value, 10));
+            setPage(0);
+          }}
+          rowsPerPageOptions={[25, 50, 100, { label: 'All', value: -1 }]}
+        />
       </TableContainer>
     </Box>
   );

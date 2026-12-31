@@ -436,24 +436,6 @@ export default function AddDataModal({ openType, group, onClose, onSaved }) {
                 <Grid size={{ xs: 12, sm: 6 }}><LabeledField label="Proof / Document Link"><TextField fullWidth size="small" placeholder="Paste link or drive URL..." value={proofLink} onChange={(e) => setProofLink(e.target.value)} /></LabeledField></Grid>
               </>
             )}
-
-            {openType === 'consultancy' && (
-              <>
-                <Grid size={{ xs: 12, sm: 6 }}><LabeledField label="Project / Consultancy Title" required><TextField fullWidth size="small" required placeholder="Project / Consultancy Title" value={conTitle} onChange={(e) => setConTitle(e.target.value)} /></LabeledField></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><LabeledField label="Faculty Name" required><TextField fullWidth size="small" required placeholder="Faculty Name" value={conFacName} onChange={(e) => setConFacName(e.target.value)} /></LabeledField></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><LabeledField label="Faculty Designation" required><TextField fullWidth size="small" required placeholder="Faculty Designation" value={conFacDesig} onChange={(e) => setConFacDesig(e.target.value)} /></LabeledField></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><LabeledField label="Faculty ERP ID" required><TextField fullWidth size="small" required placeholder="Faculty ERP ID" value={conFacErp} onChange={(e) => setConFacErp(e.target.value)} /></LabeledField></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><LabeledField label="Client Name" required><TextField fullWidth size="small" required placeholder="Client Name" value={conClient} onChange={(e) => setConClient(e.target.value)} /></LabeledField></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><LabeledField label="Funding / Consultancy Agency" required><TextField fullWidth size="small" required placeholder="Funding / Consultancy Agency" value={conAgency} onChange={(e) => setConAgency(e.target.value)} /></LabeledField></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><LabeledField label="Amount of Consultancy" required><TextField fullWidth size="small" required placeholder="Amount of Consultancy" value={conAmount} onChange={(e) => setConAmount(e.target.value)} /></LabeledField></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><LabeledField label="Start Date" required><TextField fullWidth size="small" required type="date" value={conStart} onChange={(e) => setConStart(e.target.value)} /></LabeledField></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><LabeledField label="End Date" required><TextField fullWidth size="small" required type="date" value={conEnd} onChange={(e) => setConEnd(e.target.value)} /></LabeledField></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><LabeledField label="Faculty Share (80%)" required><TextField fullWidth size="small" required placeholder="Faculty Share (80%)" value={conFacShare} onChange={(e) => setConFacShare(e.target.value)} /></LabeledField></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><LabeledField label="Institute Share (20%)" required><TextField fullWidth size="small" required placeholder="Institute Share (20%)" value={conInstShare} onChange={(e) => setConInstShare(e.target.value)} /></LabeledField></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><LabeledField label="Status" required><TextField fullWidth size="small" required placeholder="Status" value={conStatus} onChange={(e) => setConStatus(e.target.value)} /></LabeledField></Grid>
-                <Grid size={{ xs: 12, sm: 6 }}><LabeledField label="Remarks"><TextField fullWidth size="small" placeholder="Remarks" value={remarks} onChange={(e) => setRemarks(e.target.value)} /></LabeledField></Grid>
-              </>
-            )}
           </Grid>
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 2 }}>

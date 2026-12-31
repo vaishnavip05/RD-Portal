@@ -1,12 +1,18 @@
-const API_BASE = 'http://localhost:8000';
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
 export function getStoredUser() {
   try {
     const raw = localStorage.getItem('srm_rd_current_user');
-    return raw ? JSON.parse(raw) : null;
+    const token = localStorage.getItem('srm_rd_token');
+    if (!raw || !token) return null;
+    return JSON.parse(raw);
   } catch {
     return null;
   }
+}
+
+export function getStoredToken() {
+  return localStorage.getItem('srm_rd_token');
 }
 
 export function setStoredUser(user, token) {
@@ -41,182 +47,179 @@ export function switchStoredRole(targetRole) {
   return updated;
 }
 
+async function authFetch(path, options = {}) {
+  const token = getStoredToken();
+  const headers = { ...(options.headers || {}) };
+  if (options.body && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  if (res.status === 401) {
+    clearStoredUser();
+    window.dispatchEvent(new Event('srm-auth-expired'));
+  }
+  return res;
+}
+
+async function parseJsonOrThrow(res, fallbackMsg) {
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok) {
+    throw new Error((data && data.detail) || fallbackMsg);
+  }
+  return data;
+}
+
 export async function apiLogin(identifier, password, selectedGroup) {
   const res = await fetch(`${API_BASE}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ identifier, password, selected_group: selectedGroup }),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.detail || 'Login failed');
-  return data;
+  return parseJsonOrThrow(res, 'Login failed');
+}
+
+export async function apiChangePassword(currentPassword, newPassword) {
+  const res = await authFetch('/api/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+  return parseJsonOrThrow(res, 'Failed to update password');
 }
 
 export async function apiFetchDashboardAll() {
-  const res = await fetch(`${API_BASE}/api/dashboard/all`);
-  if (!res.ok) throw new Error('Failed to load dashboard data');
-  return res.json();
+  const res = await authFetch('/api/dashboard/all');
+  return parseJsonOrThrow(res, 'Failed to load dashboard data');
 }
 
 export async function apiFetchReports() {
-  const res = await fetch(`${API_BASE}/api/reports`);
-  if (!res.ok) throw new Error('Failed to load reports');
-  return res.json();
+  const res = await authFetch('/api/reports');
+  return parseJsonOrThrow(res, 'Failed to load reports');
 }
 
 export async function apiSaveReport(report) {
-  const res = await fetch(`${API_BASE}/api/reports`, {
+  const res = await authFetch('/api/reports', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(report),
   });
-  if (!res.ok) throw new Error('Failed to save report');
-  return res.json();
+  return parseJsonOrThrow(res, 'Failed to save report');
 }
 
 export async function apiUpdateScholarStatus(payload) {
-  const res = await fetch(`${API_BASE}/api/scholar-status`, {
+  const res = await authFetch('/api/scholar-status', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error('Failed to update scholar status');
-  return res.json();
+  return parseJsonOrThrow(res, 'Failed to update scholar status');
 }
 
 export async function apiSupCreateScholar(payload) {
-  const res = await fetch(`${API_BASE}/api/supervisor/scholars`, {
+  const res = await authFetch('/api/supervisor/scholars', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error('Failed to add scholar');
-  return res.json();
+  return parseJsonOrThrow(res, 'Failed to add scholar');
 }
 
 export async function apiSupUpdateScholar(scholarId, payload) {
-  const res = await fetch(`${API_BASE}/api/supervisor/scholars/${scholarId}`, {
+  const res = await authFetch(`/api/supervisor/scholars/${scholarId}`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error('Failed to update scholar');
-  return res.json();
+  return parseJsonOrThrow(res, 'Failed to update scholar');
 }
 
 export async function apiSupDeleteScholar(scholarId) {
-  const res = await fetch(`${API_BASE}/api/supervisor/scholars/${scholarId}`, { method: 'DELETE' });
-  if (!res.ok) throw new Error('Failed to delete scholar');
-  return res.json();
+  const res = await authFetch(`/api/supervisor/scholars/${scholarId}`, { method: 'DELETE' });
+  return parseJsonOrThrow(res, 'Failed to delete scholar');
 }
 
 export async function apiAdminListUsers() {
-  const res = await fetch(`${API_BASE}/api/admin/users`);
-  if (!res.ok) throw new Error('Failed to load users');
-  return res.json();
+  const res = await authFetch('/api/admin/users');
+  return parseJsonOrThrow(res, 'Failed to load users');
 }
 
 export async function apiAdminCreateUser(payload) {
-  const res = await fetch(`${API_BASE}/api/admin/users`, {
+  const res = await authFetch('/api/admin/users', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.detail || 'Failed to save user');
-  return data;
+  return parseJsonOrThrow(res, 'Failed to save user');
 }
 
 export async function apiAdminUpdateUser(userId, payload) {
-  const res = await fetch(`${API_BASE}/api/admin/users/${userId}`, {
+  const res = await authFetch(`/api/admin/users/${userId}`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.detail || 'Failed to update user');
-  return data;
+  return parseJsonOrThrow(res, 'Failed to update user');
 }
 
 export async function apiAdminDeleteUser(userId) {
-  const res = await fetch(`${API_BASE}/api/admin/users/${userId}`, { method: 'DELETE' });
-  if (!res.ok) throw new Error('Failed to delete user');
-  return res.json();
+  const res = await authFetch(`/api/admin/users/${userId}`, { method: 'DELETE' });
+  return parseJsonOrThrow(res, 'Failed to delete user');
 }
 
 export async function apiCreatePublication(payload) {
-  const res = await fetch(`${API_BASE}/api/data/publications`, {
+  const res = await authFetch('/api/data/publications', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.detail || 'Failed to add publication');
-  return data;
+  return parseJsonOrThrow(res, 'Failed to add publication');
 }
 
 export async function apiCreatePatent(payload) {
-  const res = await fetch(`${API_BASE}/api/data/patents`, {
+  const res = await authFetch('/api/data/patents', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.detail || 'Failed to add patent');
-  return data;
+  return parseJsonOrThrow(res, 'Failed to add patent');
 }
 
 export async function apiCreateFunded(payload) {
-  const res = await fetch(`${API_BASE}/api/data/funded`, {
+  const res = await authFetch('/api/data/funded', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.detail || 'Failed to add funded project');
-  return data;
+  return parseJsonOrThrow(res, 'Failed to add funded project');
 }
 
 export async function apiCreateSupervisor(payload) {
-  const res = await fetch(`${API_BASE}/api/data/supervisors`, {
+  const res = await authFetch('/api/data/supervisors', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.detail || 'Failed to add supervisor');
-  return data;
+  return parseJsonOrThrow(res, 'Failed to add supervisor');
 }
 
 export async function apiCreateScholar(payload) {
-  const res = await fetch(`${API_BASE}/api/data/scholars`, {
+  const res = await authFetch('/api/data/scholars', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.detail || 'Failed to add scholar');
-  return data;
+  return parseJsonOrThrow(res, 'Failed to add scholar');
 }
 
 export async function apiCreateAward(payload) {
-  const res = await fetch(`${API_BASE}/api/data/awards`, {
+  const res = await authFetch('/api/data/awards', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.detail || 'Failed to add award');
-  return data;
+  return parseJsonOrThrow(res, 'Failed to add award');
 }
 
 export async function apiCreateConsultancy(payload) {
-  const res = await fetch(`${API_BASE}/api/data/consultancy`, {
+  const res = await authFetch('/api/data/consultancy', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.detail || 'Failed to add consultancy project');
-  return data;
+  return parseJsonOrThrow(res, 'Failed to add consultancy project');
 }

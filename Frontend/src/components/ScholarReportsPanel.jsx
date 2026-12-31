@@ -11,14 +11,8 @@ import CheckIcon from '@mui/icons-material/Check';
 import CloseIcon from '@mui/icons-material/Close';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import { apiFetchReports, apiSaveReport, apiUpdateScholarStatus, apiSupCreateScholar, apiSupUpdateScholar, apiSupDeleteScholar } from '../api';
+import { normName, samePerson } from '../nameUtils';
 import MonthlyReportForm from './MonthlyReportForm';
-
-const normName = (n) => (n || '').toLowerCase().replace(/^(dr\.?|prof\.?|mr\.?|mrs\.?|ms\.?)\s*/i, '').replace(/[^a-z0-9]/g, '');
-const nameTokens = (n) => (n || '').toLowerCase().replace(/^(dr\.?|prof\.?|mr\.?|mrs\.?|ms\.?)\s*/i, '').replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean).sort().join('|');
-const samePerson = (a, b) => {
-  if (!a || !b) return false;
-  return normName(a) === normName(b) || nameTokens(a) === nameTokens(b);
-};
 
 const NEXT_STATUS = {
   supervisor: { from: 'SUBMITTED_TO_SUPERVISOR', to: 'SUPERVISOR_APPROVED', label: 'Approve & Forward to HOD', roleTitle: 'Research Supervisor' },
@@ -26,6 +20,19 @@ const NEXT_STATUS = {
   deputy_dean: { from: 'HOD_APPROVED', to: 'DEPUTY_DEAN_APPROVED', label: 'Approve & Forward to Dean', roleTitle: 'Deputy Dean Research' },
   dean: { from: 'DEPUTY_DEAN_APPROVED', to: 'VERIFIED', label: 'Verify & Final Approve', roleTitle: 'Dean' },
 };
+
+// Temporary rule: until FLABS Dean is appointed, FLABS Deputy Dean gives final VERIFIED approval.
+function getActionRule(role, report) {
+  if (role === 'deputy_dean' && report?.business_unit === 'FLABS') {
+    return {
+      from: report.status === 'DEPUTY_DEAN_APPROVED' ? 'DEPUTY_DEAN_APPROVED' : 'HOD_APPROVED',
+      to: 'VERIFIED',
+      label: 'Verify & Final Approve',
+      roleTitle: 'Deputy Dean Research',
+    };
+  }
+  return NEXT_STATUS[role];
+}
 
 export default function ScholarReportsPanel({ user, scholars = [], statuses = [], onRefreshData }) {
   const [reports, setReports] = useState([]);
@@ -155,31 +162,52 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
     if (win) win.document.write(`<iframe src="${dataUrl}" style="width:100%;height:100%;border:none;"></iframe>`);
   };
 
+  const escHtml = (val) =>
+    String(val ?? '—')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
   const generateOfficialPdf = (r) => {
     const rd = r.report_data || {};
     const trail = rd.auditTrail || [];
+    const renderHtmlTable = (title, headers, rows, mapper) => {
+      if (!rows || rows.length === 0) return '';
+      const head = headers.map((h) => `<th>${escHtml(h)}</th>`).join('');
+      const body = rows
+        .map((row, idx) => `<tr><td>${idx + 1}</td>${mapper(row).map((c) => `<td>${escHtml(c || '—')}</td>`).join('')}</tr>`)
+        .join('');
+      return `<div class="bar">${escHtml(title)}</div><table><thead><tr><th>S.No</th>${head}</tr></thead><tbody>${body}</tbody></table>`;
+    };
     const win = window.open('', '_blank');
     if (!win) return;
     win.document.write(`
-      <html><head><title>Monthly Report - ${r.scholar_name}</title>
-      <style>body{font-family:Arial,sans-serif;padding:28px;color:#0f172a} h2{margin:0} table{width:100%;border-collapse:collapse;margin:12px 0} td,th{border:1px solid #cbd5e1;padding:7px;font-size:12.5px;text-align:left} .bar{background:#0284c7;color:#fff;padding:6px 10px;font-weight:700;font-size:13px;margin-top:14px} .trail{border-left:3px solid #0284c7;padding:8px 12px;margin:8px 0;background:#f8fafc;font-size:12px}</style>
+      <html><head><title>Monthly Report - ${escHtml(r.scholar_name)}</title>
+      <style>body{font-family:Arial,sans-serif;padding:28px;color:#0f172a} h2{margin:0} table{width:100%;border-collapse:collapse;margin:12px 0} td,th{border:1px solid #cbd5e1;padding:7px;font-size:12px;text-align:left} th{background:#f8fafc} .bar{background:#0284c7;color:#fff;padding:6px 10px;font-weight:700;font-size:13px;margin-top:14px} .trail{border-left:3px solid #0284c7;padding:8px 12px;margin:8px 0;background:#f8fafc;font-size:12px}</style>
       </head><body>
-      <center><h2>SRM INSTITUTE OF SCIENCE AND TECHNOLOGY</h2><p>Monthly Report Cum Fellowship Claim Form — <b>${r.month_year}</b> (${r.period || ''}) | Status: <b>${r.status}</b></p></center>
+      <center><h2>SRM INSTITUTE OF SCIENCE AND TECHNOLOGY</h2><p>Monthly Report Cum Fellowship Claim Form — <b>${escHtml(r.month_year)}</b> (${escHtml(r.period || '')}) | Status: <b>${escHtml(r.status)}</b></p></center>
       <div class="bar">A. SCHOLAR DETAILS</div>
       <table>
-        <tr><td><b>Scholar Name</b></td><td>${r.scholar_name}</td><td><b>Register No</b></td><td>${r.register_number || '—'}</td></tr>
-        <tr><td><b>Supervisor</b></td><td>${r.supervisor_name || '—'}</td><td><b>Department</b></td><td>${r.department || '—'}</td></tr>
-        <tr><td><b>PhD Title</b></td><td colspan="3">${rd.phdTitle || '—'}</td></tr>
+        <tr><td><b>Scholar Name</b></td><td>${escHtml(r.scholar_name)}</td><td><b>Register No</b></td><td>${escHtml(r.register_number || '—')}</td></tr>
+        <tr><td><b>Supervisor</b></td><td>${escHtml(r.supervisor_name || '—')}</td><td><b>Department</b></td><td>${escHtml(r.department || '—')}</td></tr>
+        <tr><td><b>PhD Title</b></td><td colspan="3">${escHtml(rd.phdTitle || '—')}</td></tr>
       </table>
       <div class="bar">C. FELLOWSHIP &amp; WORK PROGRESS</div>
       <table>
-        <tr><td><b>Fellowship</b></td><td>Rs. ${rd.fellowshipAmt || '31,000'}</td></tr>
-        <tr><td><b>Research Progress</b></td><td>${rd.researchProgress || '—'}</td></tr>
-        <tr><td><b>Academic Workload</b></td><td>${rd.academicWorkloadText || '—'}</td></tr>
-        <tr><td><b>Specific Outcomes</b></td><td>${rd.specificOutcomes || '—'}</td></tr>
+        <tr><td><b>Fellowship</b></td><td>Rs. ${escHtml(rd.fellowshipAmt || '31,000')}</td></tr>
+        <tr><td><b>Research Progress</b></td><td>${escHtml(rd.researchProgress || '—')}</td></tr>
+        <tr><td><b>Academic Workload</b></td><td>${escHtml(rd.academicWorkloadText || '—')}</td></tr>
+        <tr><td><b>Specific Outcomes</b></td><td>${escHtml(rd.specificOutcomes || '—')}</td></tr>
       </table>
+      ${renderHtmlTable('(A) Academic Work Load for Current Semester', ['Year', 'Course Handled', 'Branch/Sem/Sec', 'Theory/Lab', 'Role', 'Hrs/Wk'], rd.workloadRows, (x) => [x.year, x.course, x.branch, x.type, x.role, x.hrs])}
+      ${renderHtmlTable('(B) Conference Publications after PhD Registration', ['Title', 'Authors', 'Conference', 'Organized By', 'Publisher/ISBN', 'Month & Year', 'Proof'], rd.confRows, (x) => [x.title, x.authors, x.conf, x.org, x.pub, x.my, x.proofName || (x.proofDataUrl ? 'PDF Attached' : '—')])}
+      ${renderHtmlTable('(C) Journal Publications after PhD Registration', ['Title', 'Authors', 'Journal Details', 'Indexed In', 'Quartile', 'ISSN / Date', 'Status', 'Proof'], rd.journalRows, (x) => [x.title, x.authors, x.journal, x.indexed, x.quartile, x.issn, x.status, x.proofName || (x.proofDataUrl ? 'PDF Attached' : '—')])}
+      ${renderHtmlTable('(D) Patent Publications after PhD Registration', ['Title', 'Inventor', 'Applicant', 'App. No', 'Month & Year', 'Status', 'Proof'], rd.patentRows, (x) => [x.title, x.inventor, x.applicant, x.appNo, x.my, x.status, x.proofName || (x.proofDataUrl ? 'PDF Attached' : '—')])}
+      ${renderHtmlTable('Daily Work Report Log for the Month', ['Date', 'Description of Work & Results Achieved', 'Remarks'], rd.dailyRows, (x) => [x.date, x.desc, x.remarks])}
       <div class="bar">APPROVAL &amp; AUDIT TRAIL</div>
-      ${trail.map((t) => `<div class="trail"><b>${t.roleTitle} — ${t.actor}</b><br/>${t.action} · Remarks: <i>${t.remarks || '—'}</i><br/><small>${t.at} | ${t.transition}</small></div>`).join('')}
+      ${trail.map((t) => `<div class="trail"><b>${escHtml(t.roleTitle)} — ${escHtml(t.actor)}</b><br/>${escHtml(t.action)} · Remarks: <i>${escHtml(t.remarks || '—')}</i><br/><small>${escHtml(t.at)} | ${escHtml(t.transition)}</small></div>`).join('')}
       <script>window.print();</script></body></html>
     `);
     win.document.close();
@@ -200,7 +228,7 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
   // FULL-PAGE REVIEW VIEW (Supervisor / HOD / Deputy Dean / Dean / Scholar View Report)
   if (reviewReport) {
     const rd = reviewReport.report_data || {};
-    const actionRule = NEXT_STATUS[user.role];
+    const actionRule = getActionRule(user.role, reviewReport);
     const canAct = actionRule && reviewReport.status === actionRule.from;
     const trail = rd.auditTrail || [];
     const allProofs = [
@@ -288,6 +316,125 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
             </TableBody>
           </Table>
 
+          <Dark t="(A) Academic Work Load for Current Semester" />
+          <TableContainer sx={{ border: '1px solid #e2e8f0' }}>
+            <Table size="small">
+              <TableHead sx={{ bgcolor: '#f8fafc' }}>
+                <TableRow>
+                  <TableCell><b>S.NO</b></TableCell><TableCell><b>YEAR</b></TableCell><TableCell><b>COURSE HANDLED</b></TableCell>
+                  <TableCell><b>BRANCH/SEM/SEC</b></TableCell><TableCell><b>THEORY/LAB</b></TableCell><TableCell><b>ROLE</b></TableCell><TableCell><b>HRS/WK</b></TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {(rd.workloadRows || []).length === 0 ? (
+                  <TableRow><TableCell colSpan={7} align="center" sx={{ color: 'text.secondary' }}>No academic workload entries.</TableCell></TableRow>
+                ) : (rd.workloadRows || []).map((w, i) => (
+                  <TableRow key={i}>
+                    <TableCell>{i + 1}</TableCell><TableCell>{w.year || '—'}</TableCell><TableCell>{w.course || '—'}</TableCell>
+                    <TableCell>{w.branch || '—'}</TableCell><TableCell>{w.type || '—'}</TableCell><TableCell>{w.role || '—'}</TableCell><TableCell>{w.hrs || '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+
+          <Dark t="(B) Conference Publications after PhD Registration" />
+          <TableContainer sx={{ border: '1px solid #e2e8f0' }}>
+            <Table size="small">
+              <TableHead sx={{ bgcolor: '#f8fafc' }}>
+                <TableRow>
+                  <TableCell><b>S.NO</b></TableCell><TableCell><b>TITLE</b></TableCell><TableCell><b>AUTHORS</b></TableCell>
+                  <TableCell><b>CONFERENCE</b></TableCell><TableCell><b>ORGANIZED BY</b></TableCell><TableCell><b>PUBLISHER/ISBN</b></TableCell>
+                  <TableCell><b>MONTH &amp; YEAR</b></TableCell><TableCell><b>PROOF</b></TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {(rd.confRows || []).length === 0 ? (
+                  <TableRow><TableCell colSpan={8} align="center" sx={{ color: 'text.secondary' }}>No conference publication entries.</TableCell></TableRow>
+                ) : (rd.confRows || []).map((c, i) => (
+                  <TableRow key={i}>
+                    <TableCell>{i + 1}</TableCell><TableCell>{c.title || '—'}</TableCell><TableCell>{c.authors || '—'}</TableCell>
+                    <TableCell>{c.conf || '—'}</TableCell><TableCell>{c.org || '—'}</TableCell><TableCell>{c.pub || '—'}</TableCell>
+                    <TableCell>{c.my || '—'}</TableCell>
+                    <TableCell>{c.proofDataUrl ? <Button size="small" variant="outlined" startIcon={<PictureAsPdfIcon />} onClick={() => openPdf(c.proofDataUrl)}>View PDF</Button> : '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+
+          <Dark t="(C) Journal Publications after PhD Registration" />
+          <TableContainer sx={{ border: '1px solid #e2e8f0' }}>
+            <Table size="small">
+              <TableHead sx={{ bgcolor: '#f8fafc' }}>
+                <TableRow>
+                  <TableCell><b>S.NO</b></TableCell><TableCell><b>TITLE</b></TableCell><TableCell><b>AUTHORS</b></TableCell>
+                  <TableCell><b>JOURNAL DETAILS</b></TableCell><TableCell><b>INDEXED IN</b></TableCell><TableCell><b>QUARTILE</b></TableCell>
+                  <TableCell><b>ISSN / DATE</b></TableCell><TableCell><b>STATUS</b></TableCell><TableCell><b>PROOF</b></TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {(rd.journalRows || []).length === 0 ? (
+                  <TableRow><TableCell colSpan={9} align="center" sx={{ color: 'text.secondary' }}>No journal publication entries.</TableCell></TableRow>
+                ) : (rd.journalRows || []).map((j, i) => (
+                  <TableRow key={i}>
+                    <TableCell>{i + 1}</TableCell><TableCell>{j.title || '—'}</TableCell><TableCell>{j.authors || '—'}</TableCell>
+                    <TableCell>{j.journal || '—'}</TableCell><TableCell>{j.indexed || '—'}</TableCell><TableCell>{j.quartile || '—'}</TableCell>
+                    <TableCell>{j.issn || '—'}</TableCell><TableCell>{j.status || '—'}</TableCell>
+                    <TableCell>{j.proofDataUrl ? <Button size="small" variant="outlined" startIcon={<PictureAsPdfIcon />} onClick={() => openPdf(j.proofDataUrl)}>View PDF</Button> : '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+
+          <Dark t="(D) Patent Publications after PhD Registration" />
+          <TableContainer sx={{ border: '1px solid #e2e8f0' }}>
+            <Table size="small">
+              <TableHead sx={{ bgcolor: '#f8fafc' }}>
+                <TableRow>
+                  <TableCell><b>S.NO</b></TableCell><TableCell><b>TITLE</b></TableCell><TableCell><b>INVENTOR</b></TableCell>
+                  <TableCell><b>APPLICANT</b></TableCell><TableCell><b>APP. NO</b></TableCell><TableCell><b>MONTH &amp; YEAR</b></TableCell>
+                  <TableCell><b>STATUS</b></TableCell><TableCell><b>PROOF</b></TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {(rd.patentRows || []).length === 0 ? (
+                  <TableRow><TableCell colSpan={8} align="center" sx={{ color: 'text.secondary' }}>No patent entries.</TableCell></TableRow>
+                ) : (rd.patentRows || []).map((pt, i) => (
+                  <TableRow key={i}>
+                    <TableCell>{i + 1}</TableCell><TableCell>{pt.title || '—'}</TableCell><TableCell>{pt.inventor || '—'}</TableCell>
+                    <TableCell>{pt.applicant || '—'}</TableCell><TableCell>{pt.appNo || '—'}</TableCell><TableCell>{pt.my || '—'}</TableCell>
+                    <TableCell>{pt.status || '—'}</TableCell>
+                    <TableCell>{pt.proofDataUrl ? <Button size="small" variant="outlined" startIcon={<PictureAsPdfIcon />} onClick={() => openPdf(pt.proofDataUrl)}>View PDF</Button> : '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+
+          <Dark t="Daily Work Report Log for the Month" />
+          <TableContainer sx={{ border: '1px solid #e2e8f0' }}>
+            <Table size="small">
+              <TableHead sx={{ bgcolor: '#f8fafc' }}>
+                <TableRow>
+                  <TableCell><b>S.NO</b></TableCell><TableCell><b>DATE</b></TableCell>
+                  <TableCell><b>DESCRIPTION OF WORK &amp; RESULTS ACHIEVED</b></TableCell><TableCell><b>REMARKS</b></TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {(rd.dailyRows || []).length === 0 ? (
+                  <TableRow><TableCell colSpan={4} align="center" sx={{ color: 'text.secondary' }}>No daily log entries.</TableCell></TableRow>
+                ) : (rd.dailyRows || []).map((dl, i) => (
+                  <TableRow key={i}>
+                    <TableCell>{i + 1}</TableCell><TableCell>{dl.date || '—'}</TableCell>
+                    <TableCell>{dl.desc || '—'}</TableCell><TableCell>{dl.remarks || '—'}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+
           {allProofs.length > 0 && (
             <Box sx={{ mt: 2 }}>
               <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>Uploaded Proof Certificates (PDF)</Typography>
@@ -331,7 +478,7 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
     const isDaily = (r.report_type || 'MONTHLY').toUpperCase() !== 'MONTHLY';
     if (tab === 0 && isDaily) return false;
     if (tab === 1 && !isDaily) return false;
-    if (user.role === 'scholar') return r.scholar_name === user.name || r.register_number === user.registerNumber;
+    if (user.role === 'scholar') return r.scholar_name === user.name || (Boolean(user.registerNumber) && r.register_number === user.registerNumber);
     if (user.role === 'supervisor') return samePerson(r.supervisor_name, user.name);
     if (user.role === 'hod') {
       if (user.group === 'E&T' && user.department === 'CHEM' && (user.email || '').toLowerCase() === 'helenp@srmist.edu.in') {
@@ -512,7 +659,8 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
             {visibleReports.length === 0 ? (
               <TableRow><TableCell colSpan={5} align="center" sx={{ py: 4, color: 'text.secondary' }}>No reports found for your scope.</TableCell></TableRow>
             ) : visibleReports.map((r) => {
-              const isPendingForMe = actionRule && r.status === actionRule.from;
+              const rowRule = getActionRule(user.role, r);
+              const isPendingForMe = rowRule && r.status === rowRule.from;
               return (
                 <TableRow key={r.id} hover>
                   <TableCell sx={{ fontWeight: 600 }}>{r.scholar_name}</TableCell>

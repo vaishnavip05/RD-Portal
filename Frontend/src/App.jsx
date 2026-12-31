@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   AppBar, Toolbar, Typography, Box, Button, Select, MenuItem, Drawer, List,
-  ListItemButton, ListItemText, Collapse, CircularProgress, CssBaseline
+  ListItemButton, ListItemText, Collapse, CircularProgress, CssBaseline,
+  Dialog, DialogTitle, DialogContent, DialogActions, TextField, Alert
 } from '@mui/material';
 import ExpandLess from '@mui/icons-material/ExpandLess';
 import ExpandMore from '@mui/icons-material/ExpandMore';
 import LogoutIcon from '@mui/icons-material/Logout';
-import { getStoredUser, clearStoredUser, switchStoredRole, apiFetchDashboardAll } from './api';
+import LockResetIcon from '@mui/icons-material/LockReset';
+import { getStoredUser, setStoredUser, clearStoredUser, switchStoredRole, apiFetchDashboardAll, apiChangePassword } from './api';
 import { SCOPE_TREE } from './scopeData';
 import LoginPage from './components/LoginPage';
 import DashboardContent from './components/DashboardContent';
@@ -59,6 +61,47 @@ export default function App() {
   const [expanded, setExpanded] = useState({ root_all_colleges: true, campus_ramapuram: true, college_srmist: true });
   const [data, setData] = useState(null);
   const [addDataType, setAddDataType] = useState(null);
+  const [pwdOpen, setPwdOpen] = useState(false);
+  const [curPwd, setCurPwd] = useState('');
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [pwdErr, setPwdErr] = useState('');
+  const [pwdMsg, setPwdMsg] = useState('');
+  const [pwdSaving, setPwdSaving] = useState(false);
+
+  useEffect(() => {
+    const onExpired = () => { setUser(null); setData(null); };
+    window.addEventListener('srm-auth-expired', onExpired);
+    return () => window.removeEventListener('srm-auth-expired', onExpired);
+  }, []);
+
+  const handlePasswordChange = async (e) => {
+    e.preventDefault();
+    setPwdErr('');
+    setPwdMsg('');
+    if (newPwd.length < 6) {
+      setPwdErr('New password must be at least 6 characters.');
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdErr('New passwords do not match.');
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      await apiChangePassword(curPwd, newPwd);
+      const updated = { ...user, mustChangePassword: false };
+      setStoredUser(updated);
+      setUser(updated);
+      setPwdMsg('Password updated successfully.');
+      setCurPwd(''); setNewPwd(''); setConfirmPwd('');
+      setTimeout(() => { setPwdOpen(false); setPwdMsg(''); }, 900);
+    } catch (err) {
+      setPwdErr(err.message);
+    } finally {
+      setPwdSaving(false);
+    }
+  };
 
   useEffect(() => {
     if (user) {
@@ -117,7 +160,7 @@ export default function App() {
             '&:hover': { bgcolor: 'rgba(255,255,255,0.08)' },
           }}
         >
-          <ListItemText primary={node.label} primaryTypographyProps={{ fontSize: 10.5, fontWeight: isSel ? 700 : 500, color: isSel ? '#fbbf24' : '#e2e8f0', lineHeight: 1.25 }} />
+          <ListItemText primary={node.label} slotProps={{ primary: { sx: { fontSize: 10.5, fontWeight: isSel ? 700 : 500, color: isSel ? '#fbbf24' : '#e2e8f0', lineHeight: 1.25 } } }} />
           {isSel && <Typography variant="caption" sx={{ color: '#fbbf24', mr: 0.5, fontWeight: 700 }}>✓</Typography>}
           {hasChildren && (isOpen ? <ExpandLess fontSize="small" /> : <ExpandMore fontSize="small" />)}
         </ListItemButton>
@@ -199,8 +242,18 @@ export default function App() {
           <Button
             size="small"
             variant="outlined"
+            startIcon={<LockResetIcon />}
+            onClick={() => { setPwdErr(''); setPwdMsg(''); setPwdOpen(true); }}
+            sx={{ color: '#fff', borderColor: 'rgba(255,255,255,0.28)', textTransform: 'none', whiteSpace: 'nowrap', flexShrink: 0, fontSize: 11.5, px: 1 }}
+          >
+            Password
+          </Button>
+
+          <Button
+            size="small"
+            variant="outlined"
             startIcon={<LogoutIcon />}
-            onClick={() => { clearStoredUser(); setUser(null); }}
+            onClick={() => { clearStoredUser(); setUser(null); setData(null); }}
             sx={{ color: '#fff', borderColor: 'rgba(255,255,255,0.35)', textTransform: 'none', whiteSpace: 'nowrap', flexShrink: 0 }}
           >
             Sign Out
@@ -275,7 +328,7 @@ export default function App() {
         {!data ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 10 }}><CircularProgress /></Box>
         ) : section === 'user-management' ? (
-          <AdminUsersPanel supervisors={data.research_supervisors} />
+          <AdminUsersPanel supervisors={data.research_supervisors} scholars={data.research_scholars} onRefreshData={() => apiFetchDashboardAll().then(setData)} />
         ) : section === 'scholar-reports' ? (
           <ScholarReportsPanel user={user} scholars={data.research_scholars} statuses={data.scholar_current_status} onRefreshData={() => apiFetchDashboardAll().then(setData)} />
         ) : (
@@ -291,12 +344,33 @@ export default function App() {
           />
         )}
       </Box>
-      <AddDataModal
-        openType={addDataType}
-        group={user.group || 'FLABS'}
-        onClose={() => setAddDataType(null)}
-        onSaved={() => apiFetchDashboardAll().then(setData)}
-      />
+      {addDataType && (
+        <AddDataModal
+          key={addDataType}
+          openType={addDataType}
+          group={user.group || 'FLABS'}
+          onClose={() => setAddDataType(null)}
+          onSaved={() => apiFetchDashboardAll().then(setData)}
+        />
+      )}
+      <Dialog open={pwdOpen} onClose={() => setPwdOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle fontWeight={700}>Change Password</DialogTitle>
+        <form onSubmit={handlePasswordChange}>
+          <DialogContent dividers>
+            {pwdErr && <Alert severity="error" sx={{ mb: 2 }}>{pwdErr}</Alert>}
+            {pwdMsg && <Alert severity="success" sx={{ mb: 2 }}>{pwdMsg}</Alert>}
+            <TextField fullWidth size="small" type="password" label="Current Password" required value={curPwd} onChange={(e) => setCurPwd(e.target.value)} sx={{ mb: 1.5 }} />
+            <TextField fullWidth size="small" type="password" label="New Password" required value={newPwd} onChange={(e) => setNewPwd(e.target.value)} sx={{ mb: 1.5 }} />
+            <TextField fullWidth size="small" type="password" label="Confirm New Password" required value={confirmPwd} onChange={(e) => setConfirmPwd(e.target.value)} />
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setPwdOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={pwdSaving} sx={{ bgcolor: '#1e3a8a' }}>
+              {pwdSaving ? 'Updating...' : 'Update Password'}
+            </Button>
+          </DialogActions>
+        </form>
+      </Dialog>
     </Box>
   );
 }
