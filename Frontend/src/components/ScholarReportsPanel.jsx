@@ -13,6 +13,9 @@ import VisibilityIcon from '@mui/icons-material/Visibility';
 import { apiFetchReports, apiSaveReport, apiUpdateScholarStatus, apiSupCreateScholar, apiSupUpdateScholar, apiSupDeleteScholar } from '../api';
 import { normName, samePerson } from '../nameUtils';
 import MonthlyReportForm from './MonthlyReportForm';
+import DailyReportForm from './DailyReportForm';
+
+const isDailyReport = (r) => (r?.report_type || 'MONTHLY').toUpperCase() === 'DAILY';
 
 const NEXT_STATUS = {
   supervisor: { from: 'SUBMITTED_TO_SUPERVISOR', to: 'SUPERVISOR_APPROVED', label: 'Approve & Forward to HOD', roleTitle: 'Research Supervisor' },
@@ -21,8 +24,20 @@ const NEXT_STATUS = {
   dean: { from: 'DEPUTY_DEAN_APPROVED', to: 'VERIFIED', label: 'Verify & Final Approve', roleTitle: 'Dean' },
 };
 
-// Temporary rule: until FLABS Dean is appointed, FLABS Deputy Dean gives final VERIFIED approval.
 function getActionRule(role, report) {
+  // Daily reports stop at Supervisor verification (skips HOD / Deputy Dean / Dean).
+  if (isDailyReport(report)) {
+    if (role === 'supervisor') {
+      return {
+        from: 'SUBMITTED_TO_SUPERVISOR',
+        to: 'VERIFIED',
+        label: 'Verify & Approve Daily Report',
+        roleTitle: 'Research Supervisor',
+      };
+    }
+    return null;
+  }
+  // Temporary rule: until FLABS Dean is appointed, FLABS Deputy Dean gives final VERIFIED approval.
   if (role === 'deputy_dean' && report?.business_unit === 'FLABS') {
     return {
       from: report.status === 'DEPUTY_DEAN_APPROVED' ? 'DEPUTY_DEAN_APPROVED' : 'HOD_APPROVED',
@@ -39,6 +54,7 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
   const [tab, setTab] = useState(0);
   const [editingReport, setEditingReport] = useState(null);
   const [creatingNew, setCreatingNew] = useState(false);
+  const [creatingNewDaily, setCreatingNewDaily] = useState(false);
   const [reviewReport, setReviewReport] = useState(null);
   const [remarks, setRemarks] = useState('');
   const [statusEdits, setStatusEdits] = useState({});
@@ -51,6 +67,7 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
   const [schCatF, setSchCatF] = useState('Full-time');
   const [schYearF, setSchYearF] = useState(2026);
   const [schStatF, setSchStatF] = useState('Ongoing');
+  const [deleteScholarTarget, setDeleteScholarTarget] = useState(null);
 
   const load = async () => {
     const data = await apiFetchReports();
@@ -130,8 +147,14 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
     if (onRefreshData) onRefreshData();
   };
 
-  const handleDeleteSupScholar = async (sc) => {
-    if (!window.confirm(`Delete scholar "${sc.scholar_name}"? This removes them from all tables.`)) return;
+  const handleDeleteSupScholar = (sc) => {
+    setDeleteScholarTarget(sc);
+  };
+
+  const confirmDeleteSupScholar = async () => {
+    if (!deleteScholarTarget) return;
+    const sc = deleteScholarTarget;
+    setDeleteScholarTarget(null);
     await apiSupDeleteScholar(sc.id);
     setMsg(`Deleted scholar "${sc.scholar_name}".`);
     if (onRefreshData) onRefreshData();
@@ -139,11 +162,12 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
 
   const handleSaveForm = async (payload) => {
     const trail = (payload.report_data?.auditTrail || []);
+    const isDaily = isDailyReport(payload);
     if (payload.status === 'SUBMITTED_TO_SUPERVISOR') {
       trail.push({
         roleTitle: 'Research Scholar',
         actor: user.name,
-        action: 'Submitted Monthly Report cum Fellowship Claim Form',
+        action: isDaily ? 'Submitted Daily Report — Attendance & Work Log' : 'Submitted Monthly Report cum Fellowship Claim Form',
         remarks: 'Submitted for Supervisor Review',
         transition: 'DRAFT → SUBMITTED_TO_SUPERVISOR',
         at: new Date().toLocaleString(),
@@ -152,8 +176,15 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
     payload.report_data = { ...(payload.report_data || {}), auditTrail: trail };
     await apiSaveReport(payload);
     setCreatingNew(false);
+    setCreatingNewDaily(false);
     setEditingReport(null);
-    setMsg(payload.status === 'DRAFT' ? 'Draft saved!' : 'Monthly report submitted to Supervisor!');
+    setMsg(
+      payload.status === 'DRAFT'
+        ? 'Draft saved!'
+        : isDaily
+        ? 'Daily report submitted to Supervisor!'
+        : 'Monthly report submitted to Supervisor!'
+    );
     await load();
   };
 
@@ -183,6 +214,32 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
     };
     const win = window.open('', '_blank');
     if (!win) return;
+    if (isDailyReport(r)) {
+      win.document.write(`
+        <html><head><title>Daily Report - ${escHtml(r.scholar_name)}</title>
+        <style>body{font-family:Arial,sans-serif;padding:28px;color:#0f172a} h2{margin:0} table{width:100%;border-collapse:collapse;margin:12px 0} td,th{border:1px solid #cbd5e1;padding:7px;font-size:12px;text-align:left} th{background:#f8fafc} .bar{background:#0284c7;color:#fff;padding:6px 10px;font-weight:700;font-size:13px;margin-top:14px} .trail{border-left:3px solid #0284c7;padding:8px 12px;margin:8px 0;background:#f8fafc;font-size:12px} .decl{border:1px solid #cbd5e1;padding:12px;margin-top:14px;background:#f8fafc;font-size:12px}</style>
+        </head><body>
+        <center><h2>SRM INSTITUTE OF SCIENCE AND TECHNOLOGY</h2><p><b>DAILY REPORT — RESEARCH SCHOLAR ATTENDANCE &amp; WORK LOG</b><br/>For the month of: <b>${escHtml(r.month_year)}</b> | Period: <b>${escHtml(r.period || '—')}</b> | Status: <b>${escHtml(r.status)}</b></p></center>
+        <div class="bar">SCHOLAR &amp; SUPERVISOR DETAILS</div>
+        <table>
+          <tr><td style="width:35%"><b>Name of the Scholar</b></td><td>${escHtml(r.scholar_name)}</td></tr>
+          <tr><td><b>Name of the Supervisor</b></td><td>${escHtml(r.supervisor_name || '—')}</td></tr>
+          <tr><td><b>Name of the Department</b></td><td>${escHtml(r.department || '—')}</td></tr>
+          <tr><td><b>Name of the Institution</b></td><td>${escHtml(rd.institution || 'SRM Institute of Science & Technology, Ramapuram')}</td></tr>
+          <tr><td><b>Date of Joining</b></td><td>${escHtml(rd.joiningDate || '—')}</td></tr>
+          <tr><td><b>Reporting person</b></td><td>${escHtml(rd.reportingPerson || r.supervisor_name || '—')}</td></tr>
+          <tr><td><b>Daily report Date Range</b></td><td>From: ${escHtml(rd.rangeFrom || '—')} &nbsp; To: ${escHtml(rd.rangeTo || '—')}</td></tr>
+          <tr><td><b>Title of the PhD work</b></td><td>${escHtml(rd.phdTitle || '—')}</td></tr>
+        </table>
+        ${renderHtmlTable('Daily Work Report Log for the Month', ['Date', 'Description of Work & Results Achieved', 'Remarks'], rd.dailyRows, (x) => [x.date, x.desc, x.remarks])}
+        <div class="decl"><b>Declaration &amp; Verification Information</b><br/><i>"I have personally monitored the activities of the scholar. I will take responsibility if any discrepancy is found."</i><br/><br/>Scholar: <b>${escHtml(r.scholar_name)}</b> &nbsp;&nbsp;|&nbsp;&nbsp; Supervisor: <b>${escHtml(r.supervisor_name || '—')}</b></div>
+        <div class="bar">APPROVAL &amp; AUDIT TRAIL</div>
+        ${trail.map((t) => `<div class="trail"><b>${escHtml(t.roleTitle)} — ${escHtml(t.actor)}</b><br/>${escHtml(t.action)} · Remarks: <i>${escHtml(t.remarks || '—')}</i><br/><small>${escHtml(t.at)} | ${escHtml(t.transition)}</small></div>`).join('')}
+        <script>window.print();</script></body></html>
+      `);
+      win.document.close();
+      return;
+    }
     win.document.write(`
       <html><head><title>Monthly Report - ${escHtml(r.scholar_name)}</title>
       <style>body{font-family:Arial,sans-serif;padding:28px;color:#0f172a} h2{margin:0} table{width:100%;border-collapse:collapse;margin:12px 0} td,th{border:1px solid #cbd5e1;padding:7px;font-size:12px;text-align:left} th{background:#f8fafc} .bar{background:#0284c7;color:#fff;padding:6px 10px;font-weight:700;font-size:13px;margin-top:14px} .trail{border-left:3px solid #0284c7;padding:8px 12px;margin:8px 0;background:#f8fafc;font-size:12px}</style>
@@ -212,6 +269,18 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
     `);
     win.document.close();
   };
+
+  if (creatingNewDaily || (editingReport && isDailyReport(editingReport))) {
+    return (
+      <DailyReportForm
+        user={user}
+        scholarRecord={myScholarRecord}
+        initialReport={editingReport}
+        onBack={() => { setCreatingNewDaily(false); setEditingReport(null); }}
+        onSave={handleSaveForm}
+      />
+    );
+  }
 
   if (creatingNew || editingReport) {
     return (
@@ -250,10 +319,10 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
         },
       ];
       await apiSaveReport({ ...reviewReport, status: nextSt, report_data: { ...rd, auditTrail: newTrail } });
+      await load();
       setReviewReport(null);
       setRemarks('');
       setMsg(`Report updated to ${nextSt}.`);
-      await load();
     };
 
     const Bar = ({ t }) => <Box sx={{ bgcolor: '#0284c7', color: '#fff', px: 2, py: 0.8, fontWeight: 700, fontSize: 13, mt: 2 }}>{t}</Box>;
@@ -282,10 +351,64 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
         <Paper elevation={0} sx={{ p: 3, border: '1px solid #e2e8f0', borderRadius: 2.5 }}>
           <Box sx={{ textAlign: 'center', mb: 2 }}>
             <Typography variant="h6" fontWeight={800}>SRM INSTITUTE OF SCIENCE AND TECHNOLOGY</Typography>
-            <Chip label={`MONTHLY REPORT CUM FELLOWSHIP CLAIM FORM — ${reviewReport.month_year}`} sx={{ mt: 1, fontWeight: 700, bgcolor: '#eff6ff', color: '#1e3a8a' }} />
-            <Typography variant="body2" sx={{ mt: 1 }}>Claim Period: <b>{reviewReport.period}</b> | Status: <Chip label={reviewReport.status} size="small" /></Typography>
+            <Chip
+              label={
+                isDailyReport(reviewReport)
+                  ? `DAILY REPORT — RESEARCH SCHOLAR ATTENDANCE & WORK LOG — ${reviewReport.month_year}`
+                  : `MONTHLY REPORT CUM FELLOWSHIP CLAIM FORM — ${reviewReport.month_year}`
+              }
+              sx={{ mt: 1, fontWeight: 700, bgcolor: '#eff6ff', color: '#1e3a8a' }}
+            />
+            <Typography variant="body2" component="div" sx={{ mt: 1 }}>Period: <b>{reviewReport.period}</b> | Status: <Chip label={reviewReport.status} size="small" /></Typography>
           </Box>
 
+          {isDailyReport(reviewReport) ? (
+            <>
+              <Bar t="SCHOLAR & SUPERVISOR DETAILS" />
+              <Table size="small" sx={{ border: '1px solid #e2e8f0' }}>
+                <TableBody>
+                  <TableRow><TableCell sx={{ width: '35%', fontWeight: 600 }}>Name of the Scholar</TableCell><TableCell><b>{reviewReport.scholar_name}</b></TableCell></TableRow>
+                  <TableRow><TableCell sx={{ fontWeight: 600 }}>Name of the Supervisor</TableCell><TableCell><b>{reviewReport.supervisor_name || '—'}</b></TableCell></TableRow>
+                  <TableRow><TableCell sx={{ fontWeight: 600 }}>Name of the Department</TableCell><TableCell>{reviewReport.department || '—'}</TableCell></TableRow>
+                  <TableRow><TableCell sx={{ fontWeight: 600 }}>Name of the Institution</TableCell><TableCell>{rd.institution || 'SRM Institute of Science & Technology, Ramapuram'}</TableCell></TableRow>
+                  <TableRow><TableCell sx={{ fontWeight: 600 }}>Date of Joining</TableCell><TableCell>{rd.joiningDate || '—'}</TableCell></TableRow>
+                  <TableRow><TableCell sx={{ fontWeight: 600 }}>Reporting person</TableCell><TableCell>{rd.reportingPerson || reviewReport.supervisor_name || '—'}</TableCell></TableRow>
+                  <TableRow><TableCell sx={{ fontWeight: 600 }}>Daily report Date Range</TableCell><TableCell>From: <b>{rd.rangeFrom || '—'}</b> &nbsp; To: <b>{rd.rangeTo || '—'}</b></TableCell></TableRow>
+                  <TableRow><TableCell sx={{ fontWeight: 600 }}>Title of the PhD work</TableCell><TableCell>{rd.phdTitle || '—'}</TableCell></TableRow>
+                </TableBody>
+              </Table>
+
+              <Dark t="Daily Work Report Log for the Month" />
+              <TableContainer sx={{ border: '1px solid #e2e8f0' }}>
+                <Table size="small">
+                  <TableHead sx={{ bgcolor: '#f8fafc' }}>
+                    <TableRow>
+                      <TableCell><b>S.NO</b></TableCell><TableCell><b>DATE</b></TableCell>
+                      <TableCell><b>DESCRIPTION OF WORK &amp; RESULTS ACHIEVED</b></TableCell><TableCell><b>REMARKS</b></TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {(rd.dailyRows || []).length === 0 ? (
+                      <TableRow><TableCell colSpan={4} align="center" sx={{ color: 'text.secondary' }}>No daily log entries.</TableCell></TableRow>
+                    ) : (rd.dailyRows || []).map((dl, i) => (
+                      <TableRow key={i}>
+                        <TableCell>{i + 1}</TableCell><TableCell>{dl.date || '—'}</TableCell>
+                        <TableCell>{dl.desc || '—'}</TableCell><TableCell>{dl.remarks || '—'}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+
+              <Paper variant="outlined" sx={{ p: 2, mt: 2, bgcolor: '#f8fafc' }}>
+                <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 0.5 }}>Declaration &amp; Verification Information</Typography>
+                <Typography variant="body2" sx={{ fontStyle: 'italic', color: '#475569' }}>
+                  &ldquo;I have personally monitored the activities of the scholar. I will take responsibility if any discrepancy is found.&rdquo;
+                </Typography>
+              </Paper>
+            </>
+          ) : (
+            <>
           <Bar t="A. SCHOLAR DETAILS" />
           <Table size="small" sx={{ border: '1px solid #e2e8f0' }}>
             <TableBody>
@@ -435,7 +558,7 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
             </Table>
           </TableContainer>
 
-          {allProofs.length > 0 && (
+          {!isDailyReport(reviewReport) && allProofs.length > 0 && (
             <Box sx={{ mt: 2 }}>
               <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>Uploaded Proof Certificates (PDF)</Typography>
               <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
@@ -444,6 +567,8 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
                 ))}
               </Box>
             </Box>
+          )}
+            </>
           )}
 
           <Dark t="Approval & Audit Trail" />
@@ -480,6 +605,7 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
     if (tab === 1 && !isDaily) return false;
     if (user.role === 'scholar') return r.scholar_name === user.name || (Boolean(user.registerNumber) && r.register_number === user.registerNumber);
     if (user.role === 'supervisor') return samePerson(r.supervisor_name, user.name);
+    if (isDaily) return false;
     if (user.role === 'hod') {
       if (user.group === 'E&T' && user.department === 'CHEM' && (user.email || '').toLowerCase() === 'helenp@srmist.edu.in') {
         return false;
@@ -491,21 +617,25 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
   });
 
   const latestVerified = user.role === 'scholar'
-    ? reports.find((r) => (r.scholar_name === user.name || r.register_number === user.registerNumber) && r.status === 'VERIFIED')
+    ? reports.find((r) => (r.scholar_name === user.name || (Boolean(user.registerNumber) && r.register_number === user.registerNumber)) && r.status === 'VERIFIED' && (tab === 1 ? isDailyReport(r) : !isDailyReport(r)))
     : null;
-
-  const actionRule = NEXT_STATUS[user.role];
 
   return (
     <Box>
       {user.role === 'scholar' && latestVerified && (
         <Paper elevation={0} sx={{ p: 2, mb: 2.5, bgcolor: '#f0fdf4', border: '1px solid #86efac', borderRadius: 2.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
           <Box>
-            <Chip label="🎉 FELLOWSHIP CLAIM VERIFIED" size="small" sx={{ bgcolor: '#dcfce7', color: '#166534', fontWeight: 700, mb: 0.5 }} />
+            <Chip
+              label={isDailyReport(latestVerified) ? '🎉 DAILY REPORT VERIFIED' : '🎉 FELLOWSHIP CLAIM VERIFIED'}
+              size="small"
+              sx={{ bgcolor: '#dcfce7', color: '#166534', fontWeight: 700, mb: 0.5 }}
+            />
             <Typography variant="subtitle1" fontWeight={700} color="#14532d">
-              Your Monthly Report for {latestVerified.month_year} has been verified and approved.
+              Your {isDailyReport(latestVerified) ? 'Daily Report' : 'Monthly Report'} for {latestVerified.month_year} has been verified and approved.
             </Typography>
-            <Typography variant="caption" color="#166534">Status: VERIFIED &amp; APPROVED FOR DISBURSEMENT</Typography>
+            <Typography variant="caption" color="#166534">
+              {isDailyReport(latestVerified) ? 'Status: VERIFIED BY SUPERVISOR' : 'Status: VERIFIED & APPROVED FOR DISBURSEMENT'}
+            </Typography>
           </Box>
           <Box sx={{ display: 'flex', gap: 1 }}>
             <Button variant="outlined" size="small" onClick={() => setReviewReport(latestVerified)}>View Report</Button>
@@ -577,16 +707,18 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
                       <TableCell><Chip label={sc.category || 'Full-time'} size="small" /></TableCell>
                       <TableCell>{sc.year_of_enrollment || sc.year || '—'}</TableCell>
                       <TableCell>{sc.register_number || '—'}</TableCell>
-                      <TableCell sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-                        <TextField
-                          size="small"
-                          value={getSt(sc)}
-                          onChange={(e) => setStatusEdits({ ...statusEdits, [sc.id]: e.target.value })}
-                          sx={{ minWidth: 200 }}
-                        />
-                        <Button size="small" variant="contained" onClick={() => handleSaveScholarStatus(sc)} sx={{ bgcolor: '#0284c7' }}>
-                          Save
-                        </Button>
+                      <TableCell>
+                        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                          <TextField
+                            size="small"
+                            value={getSt(sc)}
+                            onChange={(e) => setStatusEdits({ ...statusEdits, [sc.id]: e.target.value })}
+                            sx={{ minWidth: 200 }}
+                          />
+                          <Button size="small" variant="contained" onClick={() => handleSaveScholarStatus(sc)} sx={{ bgcolor: '#0284c7' }}>
+                            Save
+                          </Button>
+                        </Box>
                       </TableCell>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>
                         <Button size="small" onClick={() => openEditScholar(sc)} sx={{ mr: 0.5 }}>Edit</Button>
@@ -627,6 +759,19 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
               </DialogActions>
             </form>
           </Dialog>
+
+          <Dialog open={Boolean(deleteScholarTarget)} onClose={() => setDeleteScholarTarget(null)} maxWidth="xs" fullWidth>
+            <DialogTitle fontWeight={700}>Confirm Delete</DialogTitle>
+            <DialogContent dividers>
+              <Typography variant="body2">
+                Are you sure you want to delete scholar <b>{deleteScholarTarget?.scholar_name}</b>? This removes them from all tables.
+              </Typography>
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setDeleteScholarTarget(null)}>Cancel</Button>
+              <Button variant="contained" color="error" onClick={confirmDeleteSupScholar}>Delete</Button>
+            </DialogActions>
+          </Dialog>
         </>
       )}
 
@@ -638,9 +783,15 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
           <Tab label="Daily Reports" />
         </Tabs>
         {user.role === 'scholar' && (
-          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreatingNew(true)} sx={{ bgcolor: '#0284c7' }}>
-            + Create Monthly Report
-          </Button>
+          tab === 0 ? (
+            <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreatingNew(true)} sx={{ bgcolor: '#0284c7' }}>
+              + Create Monthly Report
+            </Button>
+          ) : (
+            <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreatingNewDaily(true)} sx={{ bgcolor: '#0284c7' }}>
+              + Create Daily Report
+            </Button>
+          )
         )}
       </Box>
 
@@ -667,24 +818,26 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
                   <TableCell>{r.department || '—'}</TableCell>
                   <TableCell>{r.month_year || '—'}</TableCell>
                   <TableCell><Chip label={r.status} size="small" color={r.status === 'VERIFIED' ? 'success' : isPendingForMe ? 'warning' : 'primary'} variant="outlined" /></TableCell>
-                  <TableCell sx={{ display: 'flex', gap: 1 }}>
-                    <Button
-                      size="small"
-                      variant={isPendingForMe ? 'contained' : 'outlined'}
-                      startIcon={<VisibilityIcon />}
-                      onClick={() => { setReviewReport(r); setRemarks(''); }}
-                      sx={isPendingForMe ? { bgcolor: '#0284c7' } : {}}
-                    >
-                      {isPendingForMe ? 'Review & Approve' : 'View Report'}
-                    </Button>
-                    {user.role === 'scholar' && (r.status === 'DRAFT' || r.status === 'RETURNED_TO_SCHOLAR') && (
-                      <Button size="small" variant="contained" onClick={() => setEditingReport(r)}>Edit</Button>
-                    )}
-                    {r.status === 'VERIFIED' && (
-                      <Button size="small" color="success" variant="outlined" startIcon={<PictureAsPdfIcon />} onClick={() => generateOfficialPdf(r)}>
-                        PDF
+                  <TableCell>
+                    <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'nowrap' }}>
+                      <Button
+                        size="small"
+                        variant={isPendingForMe ? 'contained' : 'outlined'}
+                        startIcon={<VisibilityIcon />}
+                        onClick={() => { setReviewReport(r); setRemarks(''); }}
+                        sx={isPendingForMe ? { bgcolor: '#0284c7' } : {}}
+                      >
+                        {isPendingForMe ? 'Review & Approve' : 'View Report'}
                       </Button>
-                    )}
+                      {user.role === 'scholar' && (r.status === 'DRAFT' || r.status === 'RETURNED_TO_SCHOLAR') && (
+                        <Button size="small" variant="contained" onClick={() => setEditingReport(r)}>Edit</Button>
+                      )}
+                      {r.status === 'VERIFIED' && (
+                        <Button size="small" color="success" variant="outlined" startIcon={<PictureAsPdfIcon />} onClick={() => generateOfficialPdf(r)}>
+                          PDF
+                        </Button>
+                      )}
+                    </Box>
                   </TableCell>
                 </TableRow>
               );

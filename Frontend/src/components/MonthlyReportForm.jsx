@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
 import {
   Box, Paper, Typography, Button, TextField, Select, MenuItem, Grid,
-  Table, TableBody, TableCell, TableHead, TableRow, IconButton, Divider, Chip
+  Table, TableBody, TableCell, TableHead, TableRow, IconButton, Divider, Chip, Alert
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import CloseIcon from '@mui/icons-material/Close';
 import AddIcon from '@mui/icons-material/Add';
-import UploadFileIcon from '@mui/icons-material/UploadFile';
 
 export default function MonthlyReportForm({ user, scholarRecord, initialReport, onBack, onSave }) {
   const rd = (initialReport && initialReport.report_data) || {};
@@ -55,13 +54,20 @@ export default function MonthlyReportForm({ user, scholarRecord, initialReport, 
     { date: '15/12/2026', desc: 'Sample preparation and data collection', remarks: 'In Progress' },
   ]);
 
+  const [proofError, setProofError] = useState('');
+
   // Helper for 1 MB PDF upload per row in (B), (C), (D)
   const handleRowProofUpload = (rows, setRows, idx, file) => {
     if (!file) return;
-    if (file.size > 1024 * 1024) {
-      alert('PDF must be under 1 MB.');
+    if (file.type && file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      setProofError('Only PDF files are allowed for proof certificates.');
       return;
     }
+    if (file.size > 1024 * 1024) {
+      setProofError('PDF must be under 1 MB.');
+      return;
+    }
+    setProofError('');
     const reader = new FileReader();
     reader.onload = () => {
       const copy = [...rows];
@@ -122,6 +128,12 @@ export default function MonthlyReportForm({ user, scholarRecord, initialReport, 
         <Typography variant="body2">Editing: <b>{monthYear}</b></Typography>
         <Chip label={initialReport?.status || 'Draft (Not Submitted)'} size="small" />
       </Paper>
+
+      {proofError && (
+        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setProofError('')}>
+          {proofError}
+        </Alert>
+      )}
 
       <Paper elevation={0} sx={{ p: 3.5, border: '1px solid #e2e8f0', borderRadius: 3 }}>
         <Box sx={{ textAlign: 'center', mb: 2 }}>

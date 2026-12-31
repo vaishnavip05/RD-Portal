@@ -411,15 +411,18 @@ def login(req: LoginReq):
     if not ident or not req.password:
         raise HTTPException(status_code=400, detail="Please enter your email ID and password.")
 
+    if "@" not in ident:
+        raise HTTPException(status_code=400, detail="Please sign in with your official email ID.")
+
     user = query_one(
         f"""
         SELECT {SAFE_USER_COLS}, password_hash
         FROM public.portal_users
         WHERE is_active = true
-          AND (LOWER(email) = LOWER(%s) OR UPPER(register_number) = UPPER(%s))
+          AND LOWER(email) = LOWER(%s)
         LIMIT 1
         """,
-        (ident, ident),
+        (ident,),
     )
     if not user:
         raise HTTPException(status_code=401, detail=f'No active account found for "{ident}".')
@@ -545,8 +548,12 @@ def list_reports(current_user: dict = Depends(get_current_user)):
             continue
         bu = norm_group(r.get("business_unit"))
         dept = r.get("department") or ""
+        is_daily = (r.get("report_type") or "MONTHLY").upper() != "MONTHLY"
         if "supervisor" in roles and same_person(r.get("supervisor_name"), current_user.get("name")):
             visible.append(r)
+            continue
+        # Daily reports stop at Supervisor verification — do not route to HOD / Deputy Dean / Dean / R&D Coordinator.
+        if is_daily:
             continue
         if "hod" in roles:
             for ur in current_user.get("roles") or []:
@@ -584,8 +591,11 @@ def upsert_report(req: ReportReq, current_user: dict = Depends(get_current_user)
         "RETURNED_TO_SCHOLAR": {"supervisor", "hod", "deputy_dean", "dean", "super_admin"},
     }
     allowed_for_status = status_role_map.get(next_status)
-    # Temporary rule: until FLABS Dean is appointed, FLABS Deputy Dean performs final verification.
-    if next_status == "VERIFIED" and norm_group(req.business_unit) == "FLABS" and "FLABS" in user_groups_for_role(current_user, "deputy_dean"):
+    # Daily reports only require Supervisor verification (skips HOD / Deputy Dean / Dean).
+    if next_status == "VERIFIED" and (req.report_type or "MONTHLY").upper() == "DAILY":
+        allowed_for_status = {"supervisor", "super_admin"}
+    # Temporary rule: until FLABS Dean is appointed, FLABS Deputy Dean performs final verification for Monthly reports.
+    elif next_status == "VERIFIED" and norm_group(req.business_unit) == "FLABS" and "FLABS" in user_groups_for_role(current_user, "deputy_dean"):
         allowed_for_status = allowed_for_status | {"deputy_dean"}
     if not allowed_for_status or not (roles & allowed_for_status):
         raise HTTPException(

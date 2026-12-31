@@ -40,6 +40,7 @@ export default function AdminUsersPanel({ supervisors = [], scholars = [], onRef
   const [schMode, setSchMode] = useState('Full-time');
   const [schYear, setSchYear] = useState(2026);
   const [schRecId, setSchRecId] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const load = async () => {
     const data = await apiAdminListUsers();
@@ -127,9 +128,14 @@ export default function AdminUsersPanel({ supervisors = [], scholars = [], onRef
     }
   };
 
-  const handleDelete = async (u) => {
-    if (!window.confirm(`Delete user "${u.full_name}"?`)) return;
-    await apiAdminDeleteUser(u.id);
+  const handleDelete = (u) => {
+    setDeleteTarget(u);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    await apiAdminDeleteUser(deleteTarget.id);
+    setDeleteTarget(null);
     await load();
   };
 
@@ -260,6 +266,19 @@ export default function AdminUsersPanel({ supervisors = [], scholars = [], onRef
             <Button type="submit" variant="contained" sx={{ bgcolor: '#1e3a8a' }}>Save User</Button>
           </DialogActions>
         </form>
+      </Dialog>
+
+      <Dialog open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle fontWeight={700}>Confirm Delete</DialogTitle>
+        <DialogContent dividers>
+          <Typography variant="body2">
+            Are you sure you want to delete user <b>{deleteTarget?.full_name}</b>?
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeleteTarget(null)}>Cancel</Button>
+          <Button variant="contained" color="error" onClick={confirmDelete}>Delete</Button>
+        </DialogActions>
       </Dialog>
     </Box>
   );

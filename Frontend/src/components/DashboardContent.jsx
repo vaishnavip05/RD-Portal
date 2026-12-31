@@ -147,8 +147,8 @@ export default function DashboardContent({ section, setSection, selectedNode, on
     if (nodeId === 'college_srmist') {
       return (
         <Box>
-          <Button variant="outlined" size="small" startIcon={<ArrowBackIcon />} onClick={() => onSelectScope('root_all_colleges')} sx={{ mb: 2, fontWeight: 600 }}>
-            Back to ALL CAMPUSES
+          <Button variant="outlined" size="small" startIcon={<ArrowBackIcon />} onClick={() => onSelectScope('campus_ramapuram')} sx={{ mb: 2, fontWeight: 600 }}>
+            Back to SRM Ramapuram
           </Button>
           <Paper sx={{ p: 2.25, mb: 2, bgcolor: '#0b213f', color: '#fff', borderRadius: 2.5 }}>
             <Typography variant="overline" sx={{ color: '#38bdf8', fontWeight: 700, letterSpacing: '0.08em', fontSize: '0.68rem' }}>
@@ -248,6 +248,27 @@ export default function DashboardContent({ section, setSection, selectedNode, on
         </Grid>
       </Box>
     );
+  }
+
+  // Empty-state placeholder for B.Arch / SEAD when no dataset has been uploaded yet
+  if (groupKey === 'B.Arch') {
+    const hasAnyBArch = [
+      data.publications, data.patents, data.funded_projects, data.consultancy_projects,
+      data.research_awards, data.research_supervisors, data.research_scholars, data.faculty_counts,
+    ].some((arr) => (arr || []).some((r) => r.business_unit === 'B.Arch'));
+    if (!hasAnyBArch) {
+      return (
+        <Box>
+          <Button variant="outlined" size="small" startIcon={<ArrowBackIcon />} onClick={() => onSelectScope('college_srmist')} sx={{ mb: 2, fontWeight: 600 }}>
+            Back to SRM Institute of Science and Technology
+          </Button>
+          <Paper sx={{ p: 4, borderRadius: 3, textAlign: 'center', border: '1px solid #e2e8f0' }}>
+            <Typography variant="h5" fontWeight={800} gutterBottom>{selectedNode?.label || 'SEAD (B.Arch)'}</Typography>
+            <Typography variant="body2" color="text.secondary">Research dataset for this institution will appear here once uploaded.</Typography>
+          </Paper>
+        </Box>
+      );
+    }
   }
 
   // Supervisor Detail Drill-down (7 clean columns)

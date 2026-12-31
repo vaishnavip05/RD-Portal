@@ -43,17 +43,6 @@ function getInitialNode(user) {
   return getVisibleRootNodes(user)[0] || SCOPE_TREE;
 }
 
-function getInitialNodeUnused(user) {
-  if (user.role === 'chairman' || user.role === 'super_admin') return SCOPE_TREE;
-  const gMap = { FLABS: 'group_flabs', 'E&T': 'group_ent', Management: 'group_management', 'B.Arch': 'group_sead' };
-  const grpNode = findNodeById(SCOPE_TREE, gMap[user.group]) || SCOPE_TREE;
-  if (user.scope === 'DEPARTMENT_ONLY' && user.department) {
-    const dNode = (grpNode.children || []).find((d) => d.label.toLowerCase() === user.department.toLowerCase());
-    if (dNode) return dNode;
-  }
-  return grpNode;
-}
-
 export default function App() {
   const [user, setUser] = useState(() => getStoredUser());
   const [section, setSection] = useState('home');
