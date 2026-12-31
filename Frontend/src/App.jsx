@@ -78,9 +78,9 @@ export default function App() {
     }
     setPwdSaving(true);
     try {
-      await apiChangePassword(curPwd, newPwd);
+      const res = await apiChangePassword(curPwd, newPwd);
       const updated = { ...user, mustChangePassword: false };
-      setStoredUser(updated);
+      setStoredUser(updated, res?.token);
       setUser(updated);
       setPwdMsg('Password updated successfully.');
       setCurPwd(''); setNewPwd(''); setConfirmPwd('');

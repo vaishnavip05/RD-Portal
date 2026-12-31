@@ -6,7 +6,7 @@ import {
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import { getDeptOrderIndex } from '../scopeData';
-import { normName, samePerson } from '../nameUtils';
+import { normName, samePerson, getCategoryChipSx } from '../nameUtils';
 import { KpiCard, TrendBarChart, DeptComparisonChart } from './ChartsAndCards';
 
 function desigRank(d) {
@@ -317,7 +317,7 @@ export default function DashboardContent({ section, setSection, selectedNode, on
                   <TableCell sx={{ fontWeight: 600 }}>{sc.scholar_name}</TableCell>
                   <TableCell>{sc.register_number || '—'}</TableCell>
                   <TableCell>{sc.department}</TableCell>
-                  <TableCell><Chip label={sc.category || 'Full-time'} size="small" /></TableCell>
+                  <TableCell><Chip label={sc.category || 'Full-time'} size="small" sx={getCategoryChipSx(sc.category)} /></TableCell>
                   <TableCell>{sc.year_of_enrollment || sc.year || '—'}</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>{getScholarStatus(sc)}</TableCell>
                 </TableRow>

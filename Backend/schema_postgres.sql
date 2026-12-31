@@ -180,6 +180,7 @@ CREATE TABLE IF NOT EXISTS public.portal_users (
     scholar_record_id UUID REFERENCES public.research_scholars(id) ON DELETE SET NULL,
     password_hash TEXT DEFAULT '123456',
     must_change_password BOOLEAN NOT NULL DEFAULT true,
+    token_version INTEGER NOT NULL DEFAULT 1,
     is_active BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

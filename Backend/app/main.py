@@ -1,14 +1,18 @@
+import base64
+import json
 import os
 import re
+import threading
 import time
 import uuid
+from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg2 import errors as pg_errors
@@ -23,6 +27,8 @@ if not JWT_SECRET:
     raise RuntimeError("JWT_SECRET environment variable is required. Set it in .env.")
 JWT_ALG = "HS256"
 JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "24"))
+JWT_ISSUER = os.getenv("JWT_ISSUER", "srm-rd-portal")
+JWT_AUDIENCE = os.getenv("JWT_AUDIENCE", "srm-rd-portal-web")
 
 CORS_ORIGINS = [
     origin.strip()
@@ -31,24 +37,50 @@ CORS_ORIGINS = [
 ]
 
 ph = PasswordHasher()
+# Precomputed dummy Argon2id hash to equalize timing when an email doesn't exist (prevents timing enumeration).
+DUMMY_PASSWORD_HASH = ph.hash("dummy-timing-equalizer-never-matches")
 bearer_scheme = HTTPBearer(auto_error=False)
 
 # Explicit safe user column list — NEVER select or return password_hash in API responses.
 SAFE_USER_COLS = (
     "id, auth_user_id, user_code, full_name, email, employee_id, register_number, "
     "institution_group, department, supervisor_record_id, scholar_record_id, "
-    "must_change_password, is_active, created_at, updated_at"
+    "must_change_password, token_version, is_active, created_at, updated_at"
 )
 
-app = FastAPI(title="SRM R&D Portal API", version="2.0.0")
+ENV = os.getenv("ENV", "development").strip().lower()
+IS_PROD = ENV in ("prod", "production")
+
+app = FastAPI(
+    title="SRM R&D Portal API",
+    version="2.0.0",
+    docs_url=None if IS_PROD else "/docs",
+    redoc_url=None if IS_PROD else "/redoc",
+    openapi_url=None if IS_PROD else "/openapi.json",
+)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    is_docs_path = (not IS_PROD) and request.url.path in ("/docs", "/redoc", "/openapi.json")
+    if not is_docs_path:
+        response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+        response.headers.setdefault("Cache-Control", "no-store")
+    if IS_PROD or request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
 
 
 def scope_for_role(role: str) -> str:
@@ -102,9 +134,17 @@ def verify_password(stored_hash: Optional[str], plain: str) -> tuple[bool, bool]
         return False, False
 
 
-def make_token(payload: dict) -> str:
+def make_token(payload: dict, token_version: int = 1) -> str:
+    now = datetime.now(timezone.utc)
     data = dict(payload)
-    data["exp"] = datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRE_HOURS)
+    data.update({
+        "ver": int(token_version),
+        "iat": now,
+        "exp": now + timedelta(hours=JWT_EXPIRE_HOURS),
+        "iss": JWT_ISSUER,
+        "aud": JWT_AUDIENCE,
+        "jti": str(uuid.uuid4()),
+    })
     return jwt.encode(data, JWT_SECRET, algorithm=JWT_ALG)
 
 
@@ -157,7 +197,13 @@ def get_current_user(
         )
     token = credentials.credentials
     try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALG])
+        payload = jwt.decode(
+            token,
+            JWT_SECRET,
+            algorithms=[JWT_ALG],
+            issuer=JWT_ISSUER,
+            audience=JWT_AUDIENCE,
+        )
         user_id = payload.get("sub")
         if not user_id:
             raise HTTPException(status_code=401, detail="Invalid token payload.")
@@ -173,6 +219,8 @@ def get_current_user(
     )
     if not user:
         raise HTTPException(status_code=401, detail="Account is inactive or not found.")
+    if payload.get("ver") != int(user.get("token_version") or 1):
+        raise HTTPException(status_code=401, detail="Session revoked. Please sign in again.")
 
     roles = query_all(
         "SELECT * FROM public.portal_user_roles WHERE user_id = %s ORDER BY is_primary DESC",
@@ -273,13 +321,20 @@ class SupScholarReq(BaseModel):
     current_status: Optional[str] = "Ongoing"
 
 
+RoleLiteral = Literal[
+    "scholar", "supervisor", "hod", "rd_coordinator",
+    "deputy_dean", "dean", "chairman", "super_admin",
+]
+GroupLiteral = Literal["FLABS", "E&T", "Management", "B.Arch", "SEAD", "ALL"]
+
+
 class AdminUserReq(BaseModel):
     full_name: str
     email: Optional[str] = None
     employee_or_reg: Optional[str] = None
-    institution_group: str
+    institution_group: GroupLiteral
     department: Optional[str] = None
-    roles: List[str]
+    roles: List[RoleLiteral]
     is_active: bool = True
     password: Optional[str] = None
     supervisor_name: Optional[str] = None
@@ -405,8 +460,85 @@ def health():
     return {"status": "ok", "database": "postgresql"}
 
 
+# API4: Thread-safe sliding-window rate limiter for failed logins (per client IP).
+LOGIN_MAX_FAILS = int(os.getenv("LOGIN_MAX_FAILS", "6"))
+LOGIN_WINDOW_SEC = int(os.getenv("LOGIN_WINDOW_SEC", "60"))
+MAX_REPORT_DATA_BYTES = int(os.getenv("MAX_REPORT_DATA_BYTES", str(5 * 1024 * 1024)))  # 5 MB JSON
+MAX_PDF_PROOF_BYTES = int(os.getenv("MAX_PDF_PROOF_BYTES", str(1 * 1024 * 1024)))  # 1 MB PDF
+
+_login_fails: Dict[str, deque] = defaultdict(deque)
+_login_lock = threading.Lock()
+
+
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _check_login_rate_limit(ip: str):
+    now = time.monotonic()
+    with _login_lock:
+        q = _login_fails[ip]
+        while q and now - q[0] > LOGIN_WINDOW_SEC:
+            q.popleft()
+        if len(q) >= LOGIN_MAX_FAILS:
+            retry_after = max(1, int(LOGIN_WINDOW_SEC - (now - q[0])))
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many failed login attempts. Please try again later.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+
+def _record_login_failure(ip: str):
+    with _login_lock:
+        _login_fails[ip].append(time.monotonic())
+
+
+def _clear_login_failures(ip: str):
+    with _login_lock:
+        _login_fails.pop(ip, None)
+
+
+def _validate_report_payload_sizes(report_data: Dict[str, Any]):
+    raw_len = len(json.dumps(report_data or {}).encode("utf-8"))
+    if raw_len > MAX_REPORT_DATA_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Report payload exceeds the 5 MB maximum size.",
+        )
+    for key in ("confRows", "journalRows", "patentRows"):
+        rows = (report_data or {}).get(key)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            url = row.get("proofDataUrl")
+            if not url:
+                continue
+            if not isinstance(url, str) or not url.startswith("data:application/pdf;base64,"):
+                raise HTTPException(status_code=400, detail="Proof attachments must be valid PDF files.")
+            b64_part = url.split(",", 1)[1]
+            try:
+                pdf_bytes = base64.b64decode(b64_part, validate=True)
+            except Exception:
+                raise HTTPException(status_code=400, detail="Invalid base64 PDF attachment.")
+            if len(pdf_bytes) > MAX_PDF_PROOF_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="Each proof PDF must be 1 MB or smaller.",
+                )
+            if not pdf_bytes.startswith(b"%PDF-"):
+                raise HTTPException(status_code=400, detail="Uploaded proof file is not a valid PDF document.")
+
+
 @app.post("/api/auth/login")
-def login(req: LoginReq):
+def login(req: LoginReq, request: Request):
+    ip = _client_ip(request)
+    _check_login_rate_limit(ip)
     ident = req.identifier.strip()
     if not ident or not req.password:
         raise HTTPException(status_code=400, detail="Please enter your email ID and password.")
@@ -425,11 +557,16 @@ def login(req: LoginReq):
         (ident,),
     )
     if not user:
-        raise HTTPException(status_code=401, detail=f'No active account found for "{ident}".')
+        verify_password(DUMMY_PASSWORD_HASH, req.password)
+        _record_login_failure(ip)
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
 
     ok, needs_rehash = verify_password(user.get("password_hash"), req.password)
     if not ok:
-        raise HTTPException(status_code=401, detail="Invalid password. Please check your credentials.")
+        _record_login_failure(ip)
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    _clear_login_failures(ip)
 
     if needs_rehash:
         with get_conn() as conn:
@@ -458,7 +595,7 @@ def login(req: LoginReq):
             )
 
     user_obj = build_user_obj(user, roles)
-    token = make_token({"sub": user_obj["id"], "role": user_obj["role"]})
+    token = make_token({"sub": user_obj["id"], "role": user_obj["role"]}, int(user.get("token_version") or 1))
     return {"token": token, "user": user_obj}
 
 
@@ -490,30 +627,99 @@ def change_password(req: ChangePasswordReq, current_user: dict = Depends(get_cur
             cur.execute(
                 """
                 UPDATE public.portal_users
-                SET password_hash = %s, must_change_password = false, updated_at = NOW()
+                SET password_hash = %s,
+                    must_change_password = false,
+                    token_version = token_version + 1,
+                    updated_at = NOW()
                 WHERE id = %s
+                RETURNING token_version
                 """,
                 (new_hash, current_user["id"]),
             )
+            new_ver = cur.fetchone()["token_version"]
             conn.commit()
-    return {"status": "ok", "message": "Password updated successfully."}
+    new_token = make_token({"sub": current_user["id"], "role": current_user["role"]}, int(new_ver))
+    return {"status": "ok", "message": "Password updated successfully.", "token": new_token}
 
 
 # =====================================================================
 # DASHBOARD (AUTHENTICATED)
 # =====================================================================
+ALLOWED_SUP_RAW_KEYS = (
+    "Designation", "designation", "designation_name", "Position",
+    "Maximum Scholar Capacity", "max_capacity",
+)
+
+
+def _strip_raw(rows: List[dict], keep_sup_keys: bool = False) -> List[dict]:
+    out = []
+    for r in rows:
+        item = {k: v for k, v in r.items() if k != "raw_data"}
+        if keep_sup_keys and isinstance(r.get("raw_data"), dict):
+            item["raw_data"] = {k: v for k, v in r["raw_data"].items() if k in ALLOWED_SUP_RAW_KEYS}
+        out.append(item)
+    return out
+
+
+def _user_permitted_groups(current_user: dict) -> Optional[set[str]]:
+    roles = user_role_names(current_user)
+    if roles & {"chairman", "super_admin"}:
+        return None  # All groups
+    groups = set()
+    for r in current_user.get("roles") or []:
+        g = norm_group(r.get("group"))
+        if g == "ALL":
+            return None
+        if g:
+            groups.add(g)
+    return groups
+
+
 @app.get("/api/dashboard/all")
 def dashboard_all(current_user: dict = Depends(get_current_user)):
+    roles = user_role_names(current_user)
+    permitted_groups = _user_permitted_groups(current_user)
+    is_scholar_only = roles == {"scholar"}
+
+    def _by_group(rows: List[dict]) -> List[dict]:
+        if permitted_groups is None:
+            return rows
+        return [r for r in rows if norm_group(r.get("business_unit")) in permitted_groups]
+
+    if is_scholar_only:
+        user_reg = (current_user.get("registerNumber") or "").strip().upper()
+        user_sch_id = current_user.get("scholarRecordId")
+        def _is_me(r: dict) -> bool:
+            if user_sch_id and str(r.get("id")) == str(user_sch_id):
+                return True
+            rr = (r.get("register_number") or "").strip().upper()
+            if user_reg and rr and rr == user_reg:
+                return True
+            return bool(norm_name(current_user.get("name"))) and same_person(r.get("scholar_name"), current_user.get("name"))
+        scholars = [r for r in query_all("SELECT * FROM public.research_scholars") if _is_me(r)]
+        statuses = [r for r in query_all("SELECT * FROM public.scholar_current_status") if _is_me(r)]
+        return {
+            "publications": [],
+            "patents": [],
+            "funded_projects": [],
+            "consultancy_projects": [],
+            "research_supervisors": [],
+            "research_scholars": _strip_raw(scholars),
+            "scholar_current_status": _strip_raw(statuses),
+            "research_awards": [],
+            "faculty_counts": [],
+        }
+
     return {
-        "publications": query_all("SELECT * FROM public.publications"),
-        "patents": query_all("SELECT * FROM public.patents"),
-        "funded_projects": query_all("SELECT * FROM public.funded_projects"),
-        "consultancy_projects": query_all("SELECT * FROM public.consultancy_projects"),
-        "research_supervisors": query_all("SELECT * FROM public.research_supervisors"),
-        "research_scholars": query_all("SELECT * FROM public.research_scholars"),
-        "scholar_current_status": query_all("SELECT * FROM public.scholar_current_status"),
-        "research_awards": query_all("SELECT * FROM public.research_awards"),
-        "faculty_counts": query_all("SELECT * FROM public.faculty_counts"),
+        "publications": _strip_raw(_by_group(query_all("SELECT * FROM public.publications"))),
+        "patents": _strip_raw(_by_group(query_all("SELECT * FROM public.patents"))),
+        "funded_projects": _strip_raw(_by_group(query_all("SELECT * FROM public.funded_projects"))),
+        "consultancy_projects": _strip_raw(_by_group(query_all("SELECT * FROM public.consultancy_projects"))),
+        "research_supervisors": _strip_raw(_by_group(query_all("SELECT * FROM public.research_supervisors")), keep_sup_keys=True),
+        "research_scholars": _strip_raw(_by_group(query_all("SELECT * FROM public.research_scholars"))),
+        "scholar_current_status": _strip_raw(_by_group(query_all("SELECT * FROM public.scholar_current_status"))),
+        "research_awards": _strip_raw(_by_group(query_all("SELECT * FROM public.research_awards"))),
+        "faculty_counts": _strip_raw(_by_group(query_all("SELECT * FROM public.faculty_counts"))),
     }
 
 
@@ -576,9 +782,27 @@ def list_reports(current_user: dict = Depends(get_current_user)):
     return visible
 
 
+def _can_review_report_as_role(current_user: dict, role_name: str, target_bu: str, target_dept: str, target_sup: str) -> bool:
+    bu = norm_group(target_bu)
+    if role_name == "supervisor":
+        return "supervisor" in user_role_names(current_user) and same_person(target_sup, current_user.get("name"))
+    if role_name == "hod":
+        if (current_user.get("email") or "").lower() == "helenp@srmist.edu.in" and bu == "E&T" and (target_dept or "").upper() == "CHEM":
+            return False
+        for ur in current_user.get("roles") or []:
+            if ur["role"] == "hod" and norm_group(ur.get("group")) == bu:
+                if not ur.get("department") or (ur.get("department") or "").lower() == (target_dept or "").lower():
+                    return True
+        return False
+    if role_name in ("deputy_dean", "dean"):
+        return bu in user_groups_for_role(current_user, role_name)
+    return False
+
+
 @app.post("/api/reports")
 def upsert_report(req: ReportReq, current_user: dict = Depends(get_current_user)):
     roles = user_role_names(current_user)
+    is_admin = "super_admin" in roles
     next_status = req.status or "DRAFT"
 
     status_role_map = {
@@ -591,21 +815,135 @@ def upsert_report(req: ReportReq, current_user: dict = Depends(get_current_user)
         "RETURNED_TO_SCHOLAR": {"supervisor", "hod", "deputy_dean", "dean", "super_admin"},
     }
     allowed_for_status = status_role_map.get(next_status)
+    existing = query_one("SELECT * FROM public.monthly_reports WHERE id = %s LIMIT 1", (req.id,)) if req.id else None
+
+    target_type = ((existing.get("report_type") if existing else req.report_type) or "MONTHLY").upper()
+    target_bu = (existing.get("business_unit") if existing else req.business_unit) or ""
+    target_dept = (existing.get("department") if existing else req.department) or ""
+    target_sup = (existing.get("supervisor_name") if existing else req.supervisor_name) or ""
+
     # Daily reports only require Supervisor verification (skips HOD / Deputy Dean / Dean).
-    if next_status == "VERIFIED" and (req.report_type or "MONTHLY").upper() == "DAILY":
+    if next_status == "VERIFIED" and target_type == "DAILY":
         allowed_for_status = {"supervisor", "super_admin"}
     # Temporary rule: until FLABS Dean is appointed, FLABS Deputy Dean performs final verification for Monthly reports.
-    elif next_status == "VERIFIED" and norm_group(req.business_unit) == "FLABS" and "FLABS" in user_groups_for_role(current_user, "deputy_dean"):
+    elif next_status == "VERIFIED" and norm_group(target_bu) == "FLABS" and "FLABS" in user_groups_for_role(current_user, "deputy_dean"):
         allowed_for_status = allowed_for_status | {"deputy_dean"}
+
     if not allowed_for_status or not (roles & allowed_for_status):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"You are not permitted to set report status to '{next_status}'.",
         )
 
+    # API6: Enforce strict server-side workflow state machine & lock VERIFIED reports.
+    if not existing:
+        if next_status not in ("DRAFT", "SUBMITTED_TO_SUPERVISOR"):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"New reports must start as DRAFT or SUBMITTED_TO_SUPERVISOR, not '{next_status}'.",
+            )
+    else:
+        cur_status = existing.get("status") or "DRAFT"
+        if cur_status == "VERIFIED":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Verified reports are locked and cannot be modified.",
+            )
+        if target_type == "DAILY":
+            transitions = {
+                "DRAFT": {"DRAFT", "SUBMITTED_TO_SUPERVISOR"},
+                "RETURNED_TO_SCHOLAR": {"DRAFT", "SUBMITTED_TO_SUPERVISOR"},
+                "SUBMITTED_TO_SUPERVISOR": {"VERIFIED", "RETURNED_TO_SCHOLAR"},
+            }
+        else:
+            hod_next = {"DEPUTY_DEAN_APPROVED", "RETURNED_TO_SCHOLAR"}
+            if norm_group(target_bu) == "FLABS":
+                hod_next.add("VERIFIED")  # Temporary FLABS Deputy Dean direct verification rule
+            transitions = {
+                "DRAFT": {"DRAFT", "SUBMITTED_TO_SUPERVISOR"},
+                "RETURNED_TO_SCHOLAR": {"DRAFT", "SUBMITTED_TO_SUPERVISOR"},
+                "SUBMITTED_TO_SUPERVISOR": {"SUPERVISOR_APPROVED", "RETURNED_TO_SCHOLAR"},
+                "SUPERVISOR_APPROVED": {"HOD_APPROVED", "RETURNED_TO_SCHOLAR"},
+                "HOD_APPROVED": hod_next,
+                "DEPUTY_DEAN_APPROVED": {"VERIFIED", "RETURNED_TO_SCHOLAR"},
+            }
+        if next_status not in transitions.get(cur_status, set()):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Invalid status transition: {cur_status} → {next_status}.",
+            )
+
+    # API1 BOLA: verify object-level ownership & scope server-side.
+    if not is_admin:
+        if next_status in ("DRAFT", "SUBMITTED_TO_SUPERVISOR"):
+            if existing and not is_report_owner(existing, current_user):
+                raise HTTPException(status_code=403, detail="Access denied: you can only edit your own reports.")
+            if not existing:
+                enforce_group_access(current_user, target_bu, {"scholar"})
+        elif next_status == "SUPERVISOR_APPROVED" or (next_status == "VERIFIED" and target_type == "DAILY"):
+            if not _can_review_report_as_role(current_user, "supervisor", target_bu, target_dept, target_sup):
+                raise HTTPException(status_code=403, detail="Access denied: you are not the assigned supervisor for this report.")
+        elif next_status == "HOD_APPROVED":
+            if not _can_review_report_as_role(current_user, "hod", target_bu, target_dept, target_sup):
+                raise HTTPException(status_code=403, detail="Access denied: this report is outside your HOD department scope.")
+        elif next_status == "DEPUTY_DEAN_APPROVED":
+            if not _can_review_report_as_role(current_user, "deputy_dean", target_bu, target_dept, target_sup):
+                raise HTTPException(status_code=403, detail="Access denied: this report is outside your Deputy Dean group scope.")
+        elif next_status == "VERIFIED":
+            is_grp_dean = _can_review_report_as_role(current_user, "dean", target_bu, target_dept, target_sup)
+            is_flabs_dd = norm_group(target_bu) == "FLABS" and _can_review_report_as_role(current_user, "deputy_dean", target_bu, target_dept, target_sup)
+            if not (is_grp_dean or is_flabs_dd):
+                raise HTTPException(status_code=403, detail="Access denied: this report is outside your Dean verification scope.")
+        elif next_status == "RETURNED_TO_SCHOLAR":
+            can_return = any(
+                _can_review_report_as_role(current_user, rn, target_bu, target_dept, target_sup)
+                for rn in ("supervisor", "hod", "deputy_dean", "dean")
+            )
+            if not can_return:
+                raise HTTPException(status_code=403, detail="Access denied: this report is outside your review scope.")
+
     rid = req.id or f"rpt_{int(time.time() * 1000)}"
     submitted_ts = "NOW()" if next_status == "SUBMITTED_TO_SUPERVISOR" else "NULL"
     verified_ts = "NOW()" if next_status == "VERIFIED" else "NULL"
+
+    # For scholar-created reports, derive authoritative identity from JWT/DB rather than trusting client fields.
+    eff_scholar_id = existing["scholar_id"] if existing else (current_user.get("registerNumber") or current_user["id"] if not is_admin else req.scholar_id)
+    eff_scholar_name = existing["scholar_name"] if existing else (current_user["name"] if not is_admin else req.scholar_name)
+    eff_reg_no = existing["register_number"] if existing else (current_user.get("registerNumber") or req.register_number if not is_admin else req.register_number)
+    eff_sup_name = existing["supervisor_name"] if existing else req.supervisor_name
+    eff_dept = existing["department"] if existing else req.department
+    eff_bu = existing["business_unit"] if existing else req.business_unit
+    eff_type = existing["report_type"] if existing else req.report_type
+
+    # API3 BOPLA: preserve server-side auditTrail — never trust client-supplied history.
+    prev_rd = (existing.get("report_data") or {}) if existing else {}
+    prev_status = existing.get("status") if existing else "DRAFT"
+    server_trail = list(prev_rd.get("auditTrail") or [])
+    incoming_rd = dict(req.report_data or {})
+    _validate_report_payload_sizes(incoming_rd)
+    client_trail = incoming_rd.pop("auditTrail", None)
+    latest_remark = ""
+    if isinstance(client_trail, list) and client_trail and isinstance(client_trail[-1], dict):
+        latest_remark = str(client_trail[-1].get("remarks") or "")[:500]
+    role_title_map = {
+        "DRAFT": "Research Scholar",
+        "SUBMITTED_TO_SUPERVISOR": "Research Scholar",
+        "SUPERVISOR_APPROVED": "Research Supervisor",
+        "HOD_APPROVED": "Head of Department",
+        "DEPUTY_DEAN_APPROVED": "Deputy Dean Research",
+        "VERIFIED": "Research Supervisor" if target_type == "DAILY" else ("Deputy Dean Research" if norm_group(target_bu) == "FLABS" and "dean" not in roles else "Dean"),
+        "RETURNED_TO_SCHOLAR": "Reviewer",
+    }
+    if next_status != "DRAFT" and (not existing or next_status != prev_status):
+        server_trail.append({
+            "roleTitle": role_title_map.get(next_status, "Portal User"),
+            "actor": current_user["name"],
+            "action": f"Updated status to {next_status}",
+            "remarks": latest_remark or ("Submitted for review" if next_status == "SUBMITTED_TO_SUPERVISOR" else "Approved"),
+            "transition": f"{prev_status} → {next_status}",
+            "at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        })
+    incoming_rd["auditTrail"] = server_trail
 
     sql = f"""
         INSERT INTO public.monthly_reports
@@ -628,9 +966,9 @@ def upsert_report(req: ReportReq, current_user: dict = Depends(get_current_user)
             cur.execute(
                 sql,
                 (
-                    rid, req.report_type, req.scholar_id, req.scholar_name, req.register_number,
-                    req.supervisor_id, req.supervisor_name, req.department, req.business_unit,
-                    req.group_name, req.month_year, req.period, next_status, Json(req.report_data),
+                    rid, eff_type, eff_scholar_id, eff_scholar_name, eff_reg_no,
+                    req.supervisor_id, eff_sup_name, eff_dept, eff_bu,
+                    req.group_name, req.month_year, req.period, next_status, Json(incoming_rd),
                 ),
             )
             row = dict(cur.fetchone())
@@ -646,19 +984,34 @@ def update_scholar_status(
     req: ScholarStatusReq,
     current_user: dict = Depends(require_roles("supervisor", "hod", "deputy_dean", "dean", "super_admin")),
 ):
+    is_admin = "super_admin" in user_role_names(current_user)
     with get_conn() as conn:
         with conn.cursor() as cur:
             if req.register_number:
                 cur.execute(
-                    "SELECT id FROM public.scholar_current_status WHERE UPPER(register_number) = UPPER(%s) LIMIT 1",
+                    "SELECT * FROM public.scholar_current_status WHERE UPPER(register_number) = UPPER(%s) LIMIT 1",
                     (req.register_number,),
                 )
             else:
                 cur.execute(
-                    "SELECT id FROM public.scholar_current_status WHERE LOWER(scholar_name) = LOWER(%s) LIMIT 1",
+                    "SELECT * FROM public.scholar_current_status WHERE LOWER(scholar_name) = LOWER(%s) LIMIT 1",
                     (req.scholar_name,),
                 )
             row = cur.fetchone()
+            # Determine authoritative scholar scope from DB if record exists.
+            t_bu = (row["business_unit"] if row else req.business_unit) or ""
+            t_dept = (row["department"] if row else req.department) or ""
+            t_sup = (row["supervisor_name"] if row else req.supervisor_name) or ""
+            if not is_admin:
+                allowed = any(
+                    _can_review_report_as_role(current_user, rn, t_bu, t_dept, t_sup)
+                    for rn in ("supervisor", "hod", "deputy_dean", "dean")
+                )
+                if not allowed:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Access denied: you are not authorized to update this scholar's status.",
+                    )
             if row:
                 cur.execute(
                     "UPDATE public.scholar_current_status SET current_status = %s WHERE id = %s",
@@ -682,7 +1035,14 @@ def sup_create_scholar(
     req: SupScholarReq,
     current_user: dict = Depends(require_roles("supervisor", "super_admin")),
 ):
+    is_admin = "super_admin" in user_role_names(current_user)
     enforce_group_access(current_user, req.business_unit, {"supervisor"})
+    if not is_admin and not same_person(req.supervisor_name, current_user.get("name")):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: you can only add scholars assigned to yourself.",
+        )
+    eff_sup_name = req.supervisor_name if is_admin else current_user["name"]
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -694,7 +1054,7 @@ def sup_create_scholar(
                 """,
                 (
                     req.business_unit, req.department, req.year_of_enrollment or 2026,
-                    req.register_number, req.scholar_name, req.supervisor_name,
+                    req.register_number, req.scholar_name, eff_sup_name,
                     req.year_of_enrollment or 2026, req.category or "Full-time",
                 ),
             )
@@ -707,7 +1067,7 @@ def sup_create_scholar(
                 """,
                 (
                     req.business_unit, req.department, req.scholar_name,
-                    req.register_number, req.supervisor_name, req.current_status or "Ongoing",
+                    req.register_number, eff_sup_name, req.current_status or "Ongoing",
                 ),
             )
             conn.commit()
@@ -1155,8 +1515,13 @@ def admin_update_user(
                 )
                 if req.password and req.password.strip():
                     cur.execute(
-                        "UPDATE public.portal_users SET password_hash=%s, must_change_password=true WHERE id=%s",
+                        "UPDATE public.portal_users SET password_hash=%s, must_change_password=true, token_version=token_version+1 WHERE id=%s",
                         (hash_password(req.password.strip()), uid),
+                    )
+                elif not req.is_active:
+                    cur.execute(
+                        "UPDATE public.portal_users SET token_version=token_version+1 WHERE id=%s",
+                        (uid,),
                     )
                 cur.execute("DELETE FROM public.portal_user_roles WHERE user_id = %s", (uid,))
                 for idx, r in enumerate(req.roles):

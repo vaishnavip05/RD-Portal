@@ -11,7 +11,7 @@ import CheckIcon from '@mui/icons-material/Check';
 import CloseIcon from '@mui/icons-material/Close';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import { apiFetchReports, apiSaveReport, apiUpdateScholarStatus, apiSupCreateScholar, apiSupUpdateScholar, apiSupDeleteScholar } from '../api';
-import { normName, samePerson } from '../nameUtils';
+import { normName, samePerson, getCategoryChipSx } from '../nameUtils';
 import MonthlyReportForm from './MonthlyReportForm';
 import DailyReportForm from './DailyReportForm';
 
@@ -649,7 +649,11 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
       {user.role === 'scholar' && (
         <Paper elevation={0} sx={{ p: 3, mb: 2.5, borderRadius: 2.5, border: '1px solid #e2e8f0', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 2 }}>
           <Box>
-            <Chip label="Full-Time PhD Research Scholar" size="small" sx={{ bgcolor: '#e0f2fe', color: '#0369a1', fontWeight: 700, mb: 1 }} />
+            <Chip
+              label={`${myScholarRecord.category || 'Full-time'} PhD Research Scholar`}
+              size="small"
+              sx={{ ...getCategoryChipSx(myScholarRecord.category), mb: 1 }}
+            />
             <Typography variant="h5" fontWeight={800} color="#0f294a">{user.name}</Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
               Reg No: <b>{user.registerNumber || myScholarRecord.register_number || '—'}</b> · Dept: <b>{user.department || myScholarRecord.department || '—'}</b> · Supervisor: <b>{myScholarRecord.supervisor_name || '—'}</b>
@@ -704,7 +708,7 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
                       <TableCell>{i + 1}</TableCell>
                       <TableCell sx={{ fontWeight: 600 }}>{sc.scholar_name}</TableCell>
                       <TableCell>{sc.department}</TableCell>
-                      <TableCell><Chip label={sc.category || 'Full-time'} size="small" /></TableCell>
+                      <TableCell><Chip label={sc.category || 'Full-time'} size="small" sx={getCategoryChipSx(sc.category)} /></TableCell>
                       <TableCell>{sc.year_of_enrollment || sc.year || '—'}</TableCell>
                       <TableCell>{sc.register_number || '—'}</TableCell>
                       <TableCell>
