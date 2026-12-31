@@ -238,9 +238,9 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       const blob = new Blob([bytes], { type: mime });
       const blobUrl = URL.createObjectURL(blob);
-      const win = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
       setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-      if (win) return;
+      return;
     } catch {
       // Fallback below
     }
