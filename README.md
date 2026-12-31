@@ -1,51 +1,57 @@
-# SRM Group of Institutions — R&D Portal
+# SRM R&D Portal
 
-Institutional Research & Development Dashboard for **SRM Institute of Science and Technology (Ramapuram)** — covering **FLABS**, **E&T**, **Management**, and **SEAD (B.Arch)** — with live **Supabase** data and role-based scholar fellowship claim workflows.
+Research & Development Dashboard for SRM Group of Institutions (SRMIST Ramapuram, Easwari Engineering College, and SRM Dental College), built with **React + Material UI**, **Python + FastAPI**, and **PostgreSQL**.
 
----
+## Tech Stack
+
+- **Frontend:** React.js, Material UI (MUI), Vite (`Frontend/`)
+- **Backend:** Python, FastAPI, Uvicorn (`Backend/app/`)
+- **Database:** PostgreSQL (`srm_rd_portal`, schema in `Backend/schema_postgres.sql`)
+- **Auth & Session:** Local token/session storage (`localStorage`) + PostgreSQL
 
 ## Project Structure
 
 ```text
 RD-Dashboard/
-├── Frontend/                  # Static web app (served by Vercel & server.py)
-│   ├── index.html             # Main dashboard shell
-│   ├── login.html             # Institution -> Faculty -> Email login gateway
-│   ├── app.js                 # Dashboard KPIs, charts, tables, role switcher
-│   ├── auth.js                # Supabase email auth & role/scope helpers
-│   ├── scope.js / sidebar.js  # Institution & department scope filtering
-│   ├── scholar_module.js      # Scholar monthly report & claim workflow
-│   ├── scholar_supabase_bridge.js
-│   ├── scholar_reports_data.js
-│   ├── supabase.js / supabase_client.js
-│   └── styles.css / sidebar.css
-├── Backend/                   # Master user directory & data-import scripts
-│   ├── RD_user_directory.xlsx
-│   ├── prepare_all_clean_data.py
-│   ├── upload_scholar_status.py
-│   └── upload_to_supabase.py
-├── supabase/                  # Database schemas & migrations
-│   ├── create_tables_only.sql
-│   └── migrations/
-├── server.py                  # Local development HTTP server (serves Frontend/)
-└── vercel.json                # Vercel deployment config (outputDirectory: Frontend)
+├── Backend/
+│   ├── app/
+│   │   ├── __init__.py
+│   │   ├── db.py
+│   │   └── main.py
+│   └── schema_postgres.sql
+├── Frontend/
+│   ├── public/
+│   ├── src/
+│   ├── index.html
+│   └── package.json
+├── .env
+└── README.md
 ```
 
----
+## Prerequisites
+
+- Python 3.10+
+- Node.js 18+
+- PostgreSQL (running locally with database `srm_rd_portal`)
 
 ## Running Locally
 
-1. Ensure `.env` is configured with your Supabase URL and keys.
-2. Start the local server:
-   ```powershell
-   python server.py 8080
-   ```
-3. Open **http://localhost:8080/login.html** in your browser.
+Open **two terminals** in `d:\RD-Dashboard`:
 
----
+### 1. Start the Backend (FastAPI)
 
-## Tech Stack
+```powershell
+uvicorn Backend.app.main:app --host 0.0.0.0 --port 8000 --reload
+```
 
-- **Frontend:** HTML5, CSS3, Vanilla JavaScript (`Frontend/`)
-- **Backend / Database:** Supabase (PostgreSQL, PostgREST, RLS)
-- **Hosting:** Vercel (`https://rd-dashboard-navy.vercel.app`)
+- Backend API: `http://localhost:8000`
+
+### 2. Start the Frontend (React + MUI)
+
+```powershell
+cd Frontend
+npm install
+npm run dev -- --port 5173
+```
+
+- Frontend App: `http://localhost:5173`

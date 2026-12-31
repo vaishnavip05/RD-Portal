@@ -1,0 +1,248 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Box, Paper, TextField, Select, MenuItem, FormControl, InputLabel, Button,
+  Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Chip,
+  Dialog, DialogTitle, DialogContent, DialogActions, Checkbox, FormControlLabel,
+  Grid, Typography, Alert
+} from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import { apiAdminListUsers, apiAdminCreateUser, apiAdminUpdateUser, apiAdminDeleteUser } from '../api';
+
+const ALL_ROLES = [
+  { key: 'scholar', label: 'Scholar' },
+  { key: 'supervisor', label: 'Research Supervisor' },
+  { key: 'hod', label: 'HOD' },
+  { key: 'rd_coordinator', label: 'R&D Coordinator' },
+  { key: 'deputy_dean', label: 'Deputy Dean' },
+  { key: 'dean', label: 'Dean' },
+  { key: 'chairman', label: 'Chairman' },
+  { key: 'super_admin', label: 'Super Admin' },
+];
+const GROUPS = ['FLABS', 'E&T', 'Management', 'B.Arch', 'ALL'];
+
+export default function AdminUsersPanel({ supervisors = [] }) {
+  const [users, setUsers] = useState([]);
+  const [search, setSearch] = useState('');
+  const [filterGroup, setFilterGroup] = useState('');
+  const [filterRole, setFilterRole] = useState('');
+  const [open, setOpen] = useState(false);
+  const [editId, setEditId] = useState(null);
+  const [err, setErr] = useState('');
+
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [empOrReg, setEmpOrReg] = useState('');
+  const [group, setGroup] = useState('FLABS');
+  const [dept, setDept] = useState('');
+  const [roles, setRoles] = useState([]);
+  const [supName, setSupName] = useState('');
+  const [schMode, setSchMode] = useState('Full-time');
+  const [schYear, setSchYear] = useState(2026);
+
+  const load = async () => {
+    const data = await apiAdminListUsers();
+    setUsers(data);
+  };
+
+  useEffect(() => { load(); }, []);
+
+  const filtered = users.filter((u) => {
+    if (filterGroup && u.institution_group !== filterGroup) return false;
+    const rList = (u.roles || []).map((r) => r.role);
+    if (filterRole && !rList.includes(filterRole)) return false;
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      const hay = [u.full_name, u.email, u.employee_id, u.register_number, u.department].join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const handleOpenAdd = () => {
+    setEditId(null);
+    setFullName(''); setEmail(''); setEmpOrReg(''); setGroup('FLABS'); setDept('');
+    setRoles([]); setSupName(''); setSchMode('Full-time'); setSchYear(2026); setErr('');
+    setOpen(true);
+  };
+
+  const handleOpenEdit = (u) => {
+    setEditId(u.id);
+    setFullName(u.full_name || '');
+    setEmail(u.email || '');
+    setEmpOrReg(u.employee_id || u.register_number || '');
+    setGroup(u.institution_group || 'FLABS');
+    setDept(u.department || '');
+    setRoles((u.roles || []).map((r) => r.role));
+    setSupName(''); setSchMode('Full-time'); setSchYear(2026); setErr('');
+    setOpen(true);
+  };
+
+  const toggleRole = (rk) => {
+    setRoles((prev) => (prev.includes(rk) ? prev.filter((x) => x !== rk) : [...prev, rk]));
+  };
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    if (roles.length === 0) { setErr('Select at least one role.'); return; }
+    try {
+      const payload = {
+        full_name: fullName,
+        email: email || null,
+        employee_or_reg: empOrReg || null,
+        institution_group: group,
+        department: dept || null,
+        roles,
+        is_active: true,
+        supervisor_name: supName || null,
+        scholar_mode: schMode,
+        scholar_year: Number(schYear) || 2026,
+      };
+      if (editId) {
+        await apiAdminUpdateUser(editId, payload);
+      } else {
+        await apiAdminCreateUser(payload);
+      }
+      setOpen(false);
+      await load();
+    } catch (ex) {
+      setErr(ex.message);
+    }
+  };
+
+  const handleDelete = async (u) => {
+    if (!window.confirm(`Delete user "${u.full_name}"?`)) return;
+    await apiAdminDeleteUser(u.id);
+    await load();
+  };
+
+  const groupSups = supervisors.filter((s) => group === 'ALL' || s.business_unit === group);
+
+  return (
+    <Box>
+      <Paper sx={{ p: 2, mb: 2, display: 'flex', flexWrap: 'wrap', gap: 2, alignItems: 'center', justifyContent: 'space-between' }}>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center' }}>
+          <TextField size="small" label="Search name, email, ID, dept" value={search} onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 240 }} />
+          <FormControl size="small" sx={{ minWidth: 140 }}>
+            <InputLabel>Group</InputLabel>
+            <Select value={filterGroup} label="Group" onChange={(e) => setFilterGroup(e.target.value)}>
+              <MenuItem value="">All Groups</MenuItem>
+              {GROUPS.map((g) => <MenuItem key={g} value={g}>{g}</MenuItem>)}
+            </Select>
+          </FormControl>
+          <FormControl size="small" sx={{ minWidth: 160 }}>
+            <InputLabel>Role</InputLabel>
+            <Select value={filterRole} label="Role" onChange={(e) => setFilterRole(e.target.value)}>
+              <MenuItem value="">All Roles</MenuItem>
+              {ALL_ROLES.map((r) => <MenuItem key={r.key} value={r.key}>{r.label}</MenuItem>)}
+            </Select>
+          </FormControl>
+          <Typography variant="body2" color="text.secondary" fontWeight={600}>
+            Showing {filtered.length} of {users.length} users
+          </Typography>
+        </Box>
+        <Button variant="contained" startIcon={<AddIcon />} onClick={handleOpenAdd} sx={{ bgcolor: '#1e3a8a' }}>
+          Add User
+        </Button>
+      </Paper>
+
+      <TableContainer component={Paper}>
+        <Table size="small">
+          <TableHead sx={{ bgcolor: '#f8fafc' }}>
+            <TableRow>
+              <TableCell><b>Full Name</b></TableCell>
+              <TableCell><b>Email</b></TableCell>
+              <TableCell><b>Emp ID / Reg No</b></TableCell>
+              <TableCell><b>Group</b></TableCell>
+              <TableCell><b>Department</b></TableCell>
+              <TableCell><b>Roles</b></TableCell>
+              <TableCell><b>Actions</b></TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {filtered.map((u) => (
+              <TableRow key={u.id} hover>
+                <TableCell sx={{ fontWeight: 600 }}>{u.full_name}</TableCell>
+                <TableCell>{u.email || '—'}</TableCell>
+                <TableCell>{u.employee_id || u.register_number || '—'}</TableCell>
+                <TableCell>{u.institution_group}</TableCell>
+                <TableCell>{u.department || '—'}</TableCell>
+                <TableCell>
+                  {(u.roles || []).map((r, i) => (
+                    <Chip key={i} label={r.role} size="small" sx={{ mr: 0.5, mb: 0.5, bgcolor: '#eef2ff', color: '#3730a3', fontWeight: 600 }} />
+                  ))}
+                </TableCell>
+                <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                  <Button size="small" onClick={() => handleOpenEdit(u)} sx={{ mr: 0.5 }}>Edit</Button>
+                  <Button size="small" color="error" onClick={() => handleDelete(u)}>Delete</Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableContainer>
+
+      <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle fontWeight={700}>{editId ? 'Edit User & Roles' : 'Add New User'}</DialogTitle>
+        <form onSubmit={handleSave}>
+          <DialogContent dividers>
+            {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
+            <TextField fullWidth size="small" label="Full Name *" value={fullName} onChange={(e) => setFullName(e.target.value)} required sx={{ mb: 2 }} />
+            <TextField fullWidth size="small" label="Official Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} sx={{ mb: 2 }} />
+            <Grid container spacing={2} sx={{ mb: 2 }}>
+              <Grid size={6}><TextField fullWidth size="small" label="Employee ID / Reg No" value={empOrReg} onChange={(e) => setEmpOrReg(e.target.value)} /></Grid>
+              <Grid size={6}>
+                <FormControl fullWidth size="small">
+                  <InputLabel>Group *</InputLabel>
+                  <Select value={group} label="Group *" onChange={(e) => setGroup(e.target.value)}>
+                    {GROUPS.map((g) => <MenuItem key={g} value={g}>{g}</MenuItem>)}
+                  </Select>
+                </FormControl>
+              </Grid>
+            </Grid>
+            <TextField fullWidth size="small" label="Department" value={dept} onChange={(e) => setDept(e.target.value)} sx={{ mb: 2 }} />
+            <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>Assigned Roles *</Typography>
+            <Grid container spacing={1} sx={{ mb: 2 }}>
+              {ALL_ROLES.map((r) => (
+                <Grid size={6} key={r.key}>
+                  <FormControlLabel
+                    control={<Checkbox size="small" checked={roles.includes(r.key)} onChange={() => toggleRole(r.key)} />}
+                    label={r.label}
+                  />
+                </Grid>
+              ))}
+            </Grid>
+            {roles.includes('scholar') && (
+              <Paper variant="outlined" sx={{ p: 2, bgcolor: '#f8fafc' }}>
+                <Typography variant="caption" fontWeight={700} color="primary">SCHOLAR → SUPERVISOR MAPPING</Typography>
+                <FormControl fullWidth size="small" sx={{ mt: 1, mb: 1.5 }}>
+                  <InputLabel>Assigned Supervisor</InputLabel>
+                  <Select value={supName} label="Assigned Supervisor" onChange={(e) => setSupName(e.target.value)}>
+                    <MenuItem value="">-- Select Supervisor --</MenuItem>
+                    {groupSups.map((s) => <MenuItem key={s.id} value={s.supervisor_name}>{s.supervisor_name} ({s.department})</MenuItem>)}
+                  </Select>
+                </FormControl>
+                <Grid container spacing={2}>
+                  <Grid size={6}>
+                    <FormControl fullWidth size="small">
+                      <InputLabel>Mode</InputLabel>
+                      <Select value={schMode} label="Mode" onChange={(e) => setSchMode(e.target.value)}>
+                        <MenuItem value="Full-time">Full-time</MenuItem>
+                        <MenuItem value="Part-time Internal">Part-time Internal</MenuItem>
+                        <MenuItem value="Part-time External">Part-time External</MenuItem>
+                      </Select>
+                    </FormControl>
+                  </Grid>
+                  <Grid size={6}><TextField fullWidth size="small" type="number" label="Joining Year" value={schYear} onChange={(e) => setSchYear(e.target.value)} /></Grid>
+                </Grid>
+              </Paper>
+            )}
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="contained" sx={{ bgcolor: '#1e3a8a' }}>Save User</Button>
+          </DialogActions>
+        </form>
+      </Dialog>
+    </Box>
+  );
+}

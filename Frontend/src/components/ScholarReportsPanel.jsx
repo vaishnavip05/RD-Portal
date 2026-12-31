@@ -1,0 +1,549 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Box, Paper, Typography, Button, Table, TableBody, TableCell, TableContainer,
+  TableHead, TableRow, Chip, Alert, Grid, Tabs, Tab, TextField, Dialog,
+  DialogTitle, DialogContent, DialogActions, Select, MenuItem, FormControl, InputLabel
+} from '@mui/material';
+import AddIcon from '@mui/icons-material/Add';
+import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import CheckIcon from '@mui/icons-material/Check';
+import CloseIcon from '@mui/icons-material/Close';
+import VisibilityIcon from '@mui/icons-material/Visibility';
+import { apiFetchReports, apiSaveReport, apiUpdateScholarStatus, apiSupCreateScholar, apiSupUpdateScholar, apiSupDeleteScholar } from '../api';
+import MonthlyReportForm from './MonthlyReportForm';
+
+const normName = (n) => (n || '').toLowerCase().replace(/^(dr\.?|prof\.?|mr\.?|mrs\.?|ms\.?)\s*/i, '').replace(/[^a-z0-9]/g, '');
+const nameTokens = (n) => (n || '').toLowerCase().replace(/^(dr\.?|prof\.?|mr\.?|mrs\.?|ms\.?)\s*/i, '').replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean).sort().join('|');
+const samePerson = (a, b) => {
+  if (!a || !b) return false;
+  return normName(a) === normName(b) || nameTokens(a) === nameTokens(b);
+};
+
+const NEXT_STATUS = {
+  supervisor: { from: 'SUBMITTED_TO_SUPERVISOR', to: 'SUPERVISOR_APPROVED', label: 'Approve & Forward to HOD', roleTitle: 'Research Supervisor' },
+  hod: { from: 'SUPERVISOR_APPROVED', to: 'HOD_APPROVED', label: 'Approve & Forward to Deputy Dean', roleTitle: 'Head of Department' },
+  deputy_dean: { from: 'HOD_APPROVED', to: 'DEPUTY_DEAN_APPROVED', label: 'Approve & Forward to Dean', roleTitle: 'Deputy Dean Research' },
+  dean: { from: 'DEPUTY_DEAN_APPROVED', to: 'VERIFIED', label: 'Verify & Final Approve', roleTitle: 'Dean' },
+};
+
+export default function ScholarReportsPanel({ user, scholars = [], statuses = [], onRefreshData }) {
+  const [reports, setReports] = useState([]);
+  const [tab, setTab] = useState(0);
+  const [editingReport, setEditingReport] = useState(null);
+  const [creatingNew, setCreatingNew] = useState(false);
+  const [reviewReport, setReviewReport] = useState(null);
+  const [remarks, setRemarks] = useState('');
+  const [statusEdits, setStatusEdits] = useState({});
+  const [msg, setMsg] = useState('');
+  const [schModalOpen, setSchModalOpen] = useState(false);
+  const [editSchId, setEditSchId] = useState(null);
+  const [schNameF, setSchNameF] = useState('');
+  const [schRegF, setSchRegF] = useState('');
+  const [schDeptF, setSchDeptF] = useState('');
+  const [schCatF, setSchCatF] = useState('Full-time');
+  const [schYearF, setSchYearF] = useState(2026);
+  const [schStatF, setSchStatF] = useState('Ongoing');
+
+  const load = async () => {
+    const data = await apiFetchReports();
+    setReports(data);
+  };
+
+  useEffect(() => { load(); }, []);
+
+  const statusMap = {};
+  statuses.forEach((st) => {
+    if (st.register_number) statusMap[String(st.register_number).trim().toUpperCase()] = st.current_status;
+    if (st.scholar_name) statusMap[normName(st.scholar_name)] = st.current_status;
+  });
+  const getSt = (sc) => {
+    if (statusEdits[sc.id] !== undefined) return statusEdits[sc.id];
+    const reg = sc.register_number ? String(sc.register_number).trim().toUpperCase() : '';
+    return (reg && statusMap[reg]) || statusMap[normName(sc.scholar_name)] || sc.status || 'Ongoing';
+  };
+
+  const myScholarRecord = scholars.find((s) => s.id === user.scholarRecordId || normName(s.scholar_name) === normName(user.name)) || {};
+  const myAssignedScholars = user.role === 'supervisor'
+    ? scholars.filter((s) => samePerson(s.supervisor_name, user.name))
+    : [];
+
+  const handleSaveScholarStatus = async (sc) => {
+    const newVal = getSt(sc);
+    await apiUpdateScholarStatus({
+      register_number: sc.register_number || null,
+      scholar_name: sc.scholar_name,
+      supervisor_name: sc.supervisor_name || user.name,
+      department: sc.department,
+      business_unit: sc.business_unit,
+      current_status: newVal,
+    });
+    if (onRefreshData) onRefreshData();
+    setMsg(`Updated status for ${sc.scholar_name} to "${newVal}".`);
+  };
+
+  const openAddScholar = () => {
+    setEditSchId(null);
+    setSchNameF(''); setSchRegF(''); setSchDeptF(user.department || '');
+    setSchCatF('Full-time'); setSchYearF(2026); setSchStatF('Ongoing');
+    setSchModalOpen(true);
+  };
+
+  const openEditScholar = (sc) => {
+    setEditSchId(sc.id);
+    setSchNameF(sc.scholar_name || '');
+    setSchRegF(sc.register_number || '');
+    setSchDeptF(sc.department || user.department || '');
+    setSchCatF(sc.category || 'Full-time');
+    setSchYearF(sc.year_of_enrollment || sc.year || 2026);
+    setSchStatF(getSt(sc));
+    setSchModalOpen(true);
+  };
+
+  const handleSaveSupScholar = async (e) => {
+    e.preventDefault();
+    const payload = {
+      scholar_name: schNameF.trim(),
+      register_number: schRegF.trim() || null,
+      department: schDeptF.trim(),
+      business_unit: user.group || 'FLABS',
+      supervisor_name: user.name,
+      category: schCatF,
+      year_of_enrollment: Number(schYearF) || 2026,
+      current_status: schStatF.trim() || 'Ongoing',
+    };
+    if (editSchId) {
+      await apiSupUpdateScholar(editSchId, payload);
+      setMsg(`Updated scholar "${payload.scholar_name}" across all tables.`);
+    } else {
+      await apiSupCreateScholar(payload);
+      setMsg(`Added scholar "${payload.scholar_name}".`);
+    }
+    setSchModalOpen(false);
+    if (onRefreshData) onRefreshData();
+  };
+
+  const handleDeleteSupScholar = async (sc) => {
+    if (!window.confirm(`Delete scholar "${sc.scholar_name}"? This removes them from all tables.`)) return;
+    await apiSupDeleteScholar(sc.id);
+    setMsg(`Deleted scholar "${sc.scholar_name}".`);
+    if (onRefreshData) onRefreshData();
+  };
+
+  const handleSaveForm = async (payload) => {
+    const trail = (payload.report_data?.auditTrail || []);
+    if (payload.status === 'SUBMITTED_TO_SUPERVISOR') {
+      trail.push({
+        roleTitle: 'Research Scholar',
+        actor: user.name,
+        action: 'Submitted Monthly Report cum Fellowship Claim Form',
+        remarks: 'Submitted for Supervisor Review',
+        transition: 'DRAFT → SUBMITTED_TO_SUPERVISOR',
+        at: new Date().toLocaleString(),
+      });
+    }
+    payload.report_data = { ...(payload.report_data || {}), auditTrail: trail };
+    await apiSaveReport(payload);
+    setCreatingNew(false);
+    setEditingReport(null);
+    setMsg(payload.status === 'DRAFT' ? 'Draft saved!' : 'Monthly report submitted to Supervisor!');
+    await load();
+  };
+
+  const openPdf = (dataUrl) => {
+    const win = window.open();
+    if (win) win.document.write(`<iframe src="${dataUrl}" style="width:100%;height:100%;border:none;"></iframe>`);
+  };
+
+  const generateOfficialPdf = (r) => {
+    const rd = r.report_data || {};
+    const trail = rd.auditTrail || [];
+    const win = window.open('', '_blank');
+    if (!win) return;
+    win.document.write(`
+      <html><head><title>Monthly Report - ${r.scholar_name}</title>
+      <style>body{font-family:Arial,sans-serif;padding:28px;color:#0f172a} h2{margin:0} table{width:100%;border-collapse:collapse;margin:12px 0} td,th{border:1px solid #cbd5e1;padding:7px;font-size:12.5px;text-align:left} .bar{background:#0284c7;color:#fff;padding:6px 10px;font-weight:700;font-size:13px;margin-top:14px} .trail{border-left:3px solid #0284c7;padding:8px 12px;margin:8px 0;background:#f8fafc;font-size:12px}</style>
+      </head><body>
+      <center><h2>SRM INSTITUTE OF SCIENCE AND TECHNOLOGY</h2><p>Monthly Report Cum Fellowship Claim Form — <b>${r.month_year}</b> (${r.period || ''}) | Status: <b>${r.status}</b></p></center>
+      <div class="bar">A. SCHOLAR DETAILS</div>
+      <table>
+        <tr><td><b>Scholar Name</b></td><td>${r.scholar_name}</td><td><b>Register No</b></td><td>${r.register_number || '—'}</td></tr>
+        <tr><td><b>Supervisor</b></td><td>${r.supervisor_name || '—'}</td><td><b>Department</b></td><td>${r.department || '—'}</td></tr>
+        <tr><td><b>PhD Title</b></td><td colspan="3">${rd.phdTitle || '—'}</td></tr>
+      </table>
+      <div class="bar">C. FELLOWSHIP &amp; WORK PROGRESS</div>
+      <table>
+        <tr><td><b>Fellowship</b></td><td>Rs. ${rd.fellowshipAmt || '31,000'}</td></tr>
+        <tr><td><b>Research Progress</b></td><td>${rd.researchProgress || '—'}</td></tr>
+        <tr><td><b>Academic Workload</b></td><td>${rd.academicWorkloadText || '—'}</td></tr>
+        <tr><td><b>Specific Outcomes</b></td><td>${rd.specificOutcomes || '—'}</td></tr>
+      </table>
+      <div class="bar">APPROVAL &amp; AUDIT TRAIL</div>
+      ${trail.map((t) => `<div class="trail"><b>${t.roleTitle} — ${t.actor}</b><br/>${t.action} · Remarks: <i>${t.remarks || '—'}</i><br/><small>${t.at} | ${t.transition}</small></div>`).join('')}
+      <script>window.print();</script></body></html>
+    `);
+    win.document.close();
+  };
+
+  if (creatingNew || editingReport) {
+    return (
+      <MonthlyReportForm
+        user={user}
+        scholarRecord={myScholarRecord}
+        initialReport={editingReport}
+        onBack={() => { setCreatingNew(false); setEditingReport(null); }}
+        onSave={handleSaveForm}
+      />
+    );
+  }
+
+  // FULL-PAGE REVIEW VIEW (Supervisor / HOD / Deputy Dean / Dean / Scholar View Report)
+  if (reviewReport) {
+    const rd = reviewReport.report_data || {};
+    const actionRule = NEXT_STATUS[user.role];
+    const canAct = actionRule && reviewReport.status === actionRule.from;
+    const trail = rd.auditTrail || [];
+    const allProofs = [
+      ...(rd.confRows || []).filter((x) => x.proofDataUrl).map((x) => ({ label: `Conf: ${x.title}`, url: x.proofDataUrl })),
+      ...(rd.journalRows || []).filter((x) => x.proofDataUrl).map((x) => ({ label: `Journal: ${x.title}`, url: x.proofDataUrl })),
+      ...(rd.patentRows || []).filter((x) => x.proofDataUrl).map((x) => ({ label: `Patent: ${x.title}`, url: x.proofDataUrl })),
+    ];
+
+    const handleDecision = async (nextSt, actionDesc) => {
+      const newTrail = [
+        ...trail,
+        {
+          roleTitle: actionRule.roleTitle,
+          actor: user.name,
+          action: actionDesc,
+          remarks: remarks || 'Approved',
+          transition: `${reviewReport.status} → ${nextSt}`,
+          at: new Date().toLocaleString(),
+        },
+      ];
+      await apiSaveReport({ ...reviewReport, status: nextSt, report_data: { ...rd, auditTrail: newTrail } });
+      setReviewReport(null);
+      setRemarks('');
+      setMsg(`Report updated to ${nextSt}.`);
+      await load();
+    };
+
+    const Bar = ({ t }) => <Box sx={{ bgcolor: '#0284c7', color: '#fff', px: 2, py: 0.8, fontWeight: 700, fontSize: 13, mt: 2 }}>{t}</Box>;
+    const Dark = ({ t }) => <Box sx={{ bgcolor: '#0f294a', color: '#fff', px: 2, py: 0.8, fontWeight: 700, fontSize: 13, mt: 2 }}>{t}</Box>;
+
+    return (
+      <Box sx={{ maxWidth: 1050, mx: 'auto', pb: 5 }}>
+        <Paper elevation={0} sx={{ p: 1.5, mb: 2, border: '1px solid #e2e8f0', borderRadius: 2, display: 'flex', alignItems: 'center', gap: 2 }}>
+          <Button startIcon={<ArrowBackIcon />} variant="outlined" size="small" onClick={() => setReviewReport(null)}>Back</Button>
+          <Typography variant="body2"><b>{reviewReport.scholar_name}</b> — {reviewReport.month_year}</Typography>
+          <Chip label={reviewReport.status} size="small" color={reviewReport.status === 'VERIFIED' ? 'success' : 'warning'} />
+          {reviewReport.status === 'VERIFIED' && (
+            <Button size="small" variant="contained" color="success" startIcon={<PictureAsPdfIcon />} onClick={() => generateOfficialPdf(reviewReport)} sx={{ ml: 'auto' }}>
+              Generate PDF
+            </Button>
+          )}
+        </Paper>
+
+        {canAct && (
+          <Paper elevation={0} sx={{ p: 2.5, mb: 2, border: '1px solid #e2e8f0', borderRadius: 2 }}>
+            <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>{actionRule.roleTitle} Remarks / Recommendation:</Typography>
+            <TextField fullWidth multiline rows={2} placeholder="Enter verification remarks and recommendations..." value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+          </Paper>
+        )}
+
+        <Paper elevation={0} sx={{ p: 3, border: '1px solid #e2e8f0', borderRadius: 2.5 }}>
+          <Box sx={{ textAlign: 'center', mb: 2 }}>
+            <Typography variant="h6" fontWeight={800}>SRM INSTITUTE OF SCIENCE AND TECHNOLOGY</Typography>
+            <Chip label={`MONTHLY REPORT CUM FELLOWSHIP CLAIM FORM — ${reviewReport.month_year}`} sx={{ mt: 1, fontWeight: 700, bgcolor: '#eff6ff', color: '#1e3a8a' }} />
+            <Typography variant="body2" sx={{ mt: 1 }}>Claim Period: <b>{reviewReport.period}</b> | Status: <Chip label={reviewReport.status} size="small" /></Typography>
+          </Box>
+
+          <Bar t="A. SCHOLAR DETAILS" />
+          <Table size="small" sx={{ border: '1px solid #e2e8f0' }}>
+            <TableBody>
+              <TableRow><TableCell sx={{ width: '35%', fontWeight: 600 }}>1. Name of Research Scholar</TableCell><TableCell>{reviewReport.scholar_name}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>3. Date of PhD Registration</TableCell><TableCell>{rd.regDate || '—'}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>4. Supervisor</TableCell><TableCell>{reviewReport.supervisor_name || '—'}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>5. Department</TableCell><TableCell>{reviewReport.department || '—'}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>6. Title of PhD Work</TableCell><TableCell>{rd.phdTitle || '—'}</TableCell></TableRow>
+            </TableBody>
+          </Table>
+
+          <Bar t="B. COURSEWORK & PUBLICATION DETAILS" />
+          <Table size="small" sx={{ border: '1px solid #e2e8f0' }}>
+            <TableBody>
+              <TableRow><TableCell sx={{ width: '35%', fontWeight: 600 }}>8. Coursework Allotted / Completed</TableCell><TableCell>{rd.cwAllotted ?? 4} / {rd.cwCompleted ?? 0}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>11. Scopus ID / ORCID ID</TableCell><TableCell>{rd.scopusId || '—'} / {rd.orcidId || '—'}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>15. Journal Pubs (Scopus/WoS/SCI/Others)</TableCell><TableCell>{rd.jScopus ?? 0} / {rd.jWos ?? 0} / {rd.jSci ?? 0} / {rd.jOthers ?? 0}</TableCell></TableRow>
+            </TableBody>
+          </Table>
+
+          <Bar t="C. FELLOWSHIP DETAILS & WORK PROGRESS" />
+          <Table size="small" sx={{ border: '1px solid #e2e8f0' }}>
+            <TableBody>
+              <TableRow><TableCell sx={{ width: '35%', fontWeight: 600 }}>18. Fellowship per Month</TableCell><TableCell>₹{rd.fellowshipAmt || '31,000'}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>21A. Research Progress</TableCell><TableCell>{rd.researchProgress || rd.work_summary || '—'}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>21B. Academic Workload</TableCell><TableCell>{rd.academicWorkloadText || '—'}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>22. Specific Outcomes</TableCell><TableCell>{rd.specificOutcomes || '—'}</TableCell></TableRow>
+            </TableBody>
+          </Table>
+
+          {allProofs.length > 0 && (
+            <Box sx={{ mt: 2 }}>
+              <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>Uploaded Proof Certificates (PDF)</Typography>
+              <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                {allProofs.map((p, i) => (
+                  <Button key={i} size="small" variant="outlined" startIcon={<PictureAsPdfIcon />} onClick={() => openPdf(p.url)}>{p.label}</Button>
+                ))}
+              </Box>
+            </Box>
+          )}
+
+          <Dark t="Approval & Audit Trail" />
+          <Box sx={{ border: '1px solid #e2e8f0', p: 1.5 }}>
+            {trail.length === 0 ? (
+              <Typography variant="body2" color="text.secondary">Submitted for review.</Typography>
+            ) : trail.map((t, i) => (
+              <Paper key={i} variant="outlined" sx={{ p: 1.5, mb: 1, borderLeft: '4px solid #0284c7', bgcolor: '#f8fafc' }}>
+                <Typography variant="subtitle2" fontWeight={700}>{t.roleTitle} — {t.actor}</Typography>
+                <Typography variant="body2">{t.action} · Remarks: <i>{t.remarks}</i></Typography>
+                <Typography variant="caption" color="text.secondary">{t.at} | {t.transition}</Typography>
+              </Paper>
+            ))}
+          </Box>
+
+          {canAct && (
+            <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1.5, mt: 3 }}>
+              <Button variant="contained" color="success" startIcon={<CheckIcon />} onClick={() => handleDecision(actionRule.to, actionRule.label)}>
+                {actionRule.label}
+              </Button>
+              <Button variant="contained" color="error" startIcon={<CloseIcon />} onClick={() => handleDecision('RETURNED_TO_SCHOLAR', 'Returned to Scholar')}>
+                Reject &amp; Return
+              </Button>
+            </Box>
+          )}
+        </Paper>
+      </Box>
+    );
+  }
+
+  const visibleReports = reports.filter((r) => {
+    const isDaily = (r.report_type || 'MONTHLY').toUpperCase() !== 'MONTHLY';
+    if (tab === 0 && isDaily) return false;
+    if (tab === 1 && !isDaily) return false;
+    if (user.role === 'scholar') return r.scholar_name === user.name || r.register_number === user.registerNumber;
+    if (user.role === 'supervisor') return samePerson(r.supervisor_name, user.name);
+    if (user.role === 'hod') {
+      if (user.group === 'E&T' && user.department === 'CHEM' && (user.email || '').toLowerCase() === 'helenp@srmist.edu.in') {
+        return false;
+      }
+      return r.business_unit === user.group && (!user.department || r.department === user.department);
+    }
+    if (['dean', 'deputy_dean', 'rd_coordinator'].includes(user.role)) return r.business_unit === user.group;
+    return true;
+  });
+
+  const latestVerified = user.role === 'scholar'
+    ? reports.find((r) => (r.scholar_name === user.name || r.register_number === user.registerNumber) && r.status === 'VERIFIED')
+    : null;
+
+  const actionRule = NEXT_STATUS[user.role];
+
+  return (
+    <Box>
+      {user.role === 'scholar' && latestVerified && (
+        <Paper elevation={0} sx={{ p: 2, mb: 2.5, bgcolor: '#f0fdf4', border: '1px solid #86efac', borderRadius: 2.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
+          <Box>
+            <Chip label="🎉 FELLOWSHIP CLAIM VERIFIED" size="small" sx={{ bgcolor: '#dcfce7', color: '#166534', fontWeight: 700, mb: 0.5 }} />
+            <Typography variant="subtitle1" fontWeight={700} color="#14532d">
+              Your Monthly Report for {latestVerified.month_year} has been verified and approved.
+            </Typography>
+            <Typography variant="caption" color="#166534">Status: VERIFIED &amp; APPROVED FOR DISBURSEMENT</Typography>
+          </Box>
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button variant="outlined" size="small" onClick={() => setReviewReport(latestVerified)}>View Report</Button>
+            <Button variant="contained" size="small" color="success" startIcon={<PictureAsPdfIcon />} onClick={() => generateOfficialPdf(latestVerified)}>
+              Generate PDF
+            </Button>
+          </Box>
+        </Paper>
+      )}
+
+      {user.role === 'scholar' && (
+        <Paper elevation={0} sx={{ p: 3, mb: 2.5, borderRadius: 2.5, border: '1px solid #e2e8f0', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 2 }}>
+          <Box>
+            <Chip label="Full-Time PhD Research Scholar" size="small" sx={{ bgcolor: '#e0f2fe', color: '#0369a1', fontWeight: 700, mb: 1 }} />
+            <Typography variant="h5" fontWeight={800} color="#0f294a">{user.name}</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+              Reg No: <b>{user.registerNumber || myScholarRecord.register_number || '—'}</b> · Dept: <b>{user.department || myScholarRecord.department || '—'}</b> · Supervisor: <b>{myScholarRecord.supervisor_name || '—'}</b>
+            </Typography>
+            <Chip label={`CURRENT STATUS: ${getSt(myScholarRecord)}`} size="small" sx={{ bgcolor: '#dcfce7', color: '#166534', fontWeight: 700 }} />
+          </Box>
+          <Paper variant="outlined" sx={{ p: 2, minWidth: 240, bgcolor: '#f8fafc' }}>
+            <Typography variant="caption" fontWeight={700} color="text.secondary">REGISTRATION &amp; FUNDING</Typography>
+            <Typography variant="body2" sx={{ mt: 0.5 }}>Enrolled: <b>{myScholarRecord.year_of_enrollment || myScholarRecord.year || '2026'}</b></Typography>
+            <Typography variant="body2">Fellowship: <b style={{ color: '#059669' }}>₹31,000/month</b></Typography>
+          </Paper>
+        </Paper>
+      )}
+
+      {user.role === 'supervisor' && (
+        <>
+          <Paper elevation={0} sx={{ p: 3, mb: 2.5, borderRadius: 2.5, border: '1px solid #e2e8f0' }}>
+            <Chip label="Research Supervisor Dashboard" size="small" sx={{ bgcolor: '#dcfce7', color: '#166534', fontWeight: 700, mb: 1 }} />
+            <Typography variant="h5" fontWeight={800} color="#0f294a">{user.name}</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+              Department: <b>{user.department || '—'}</b> · Assigned Scholars: <b>{myAssignedScholars.length}</b>
+            </Typography>
+            <Alert severity="success" sx={{ py: 0.2 }}>Supervisor Scope: You can only see and approve reports from your assigned scholars.</Alert>
+          </Paper>
+
+          <Paper elevation={0} sx={{ p: 2.5, mb: 3, borderRadius: 2.5, border: '1px solid #e2e8f0' }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
+              <Typography variant="subtitle1" fontWeight={700}>Assigned Research Scholars</Typography>
+              <Button size="small" variant="contained" startIcon={<AddIcon />} onClick={openAddScholar} sx={{ bgcolor: '#0284c7' }}>
+                Add Scholar
+              </Button>
+            </Box>
+            <TableContainer>
+              <Table size="small">
+                <TableHead sx={{ bgcolor: '#f8fafc' }}>
+                  <TableRow>
+                    <TableCell><b>S.NO</b></TableCell>
+                    <TableCell><b>SCHOLAR NAME</b></TableCell>
+                    <TableCell><b>DEPARTMENT</b></TableCell>
+                    <TableCell><b>CATEGORY</b></TableCell>
+                    <TableCell><b>ENROLL YEAR</b></TableCell>
+                    <TableCell><b>REG. NO</b></TableCell>
+                    <TableCell><b>CURRENT STATUS</b></TableCell>
+                    <TableCell><b>ACTIONS</b></TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {myAssignedScholars.length === 0 ? (
+                    <TableRow><TableCell colSpan={8} align="center">No scholars assigned.</TableCell></TableRow>
+                  ) : myAssignedScholars.map((sc, i) => (
+                    <TableRow key={sc.id} hover>
+                      <TableCell>{i + 1}</TableCell>
+                      <TableCell sx={{ fontWeight: 600 }}>{sc.scholar_name}</TableCell>
+                      <TableCell>{sc.department}</TableCell>
+                      <TableCell><Chip label={sc.category || 'Full-time'} size="small" /></TableCell>
+                      <TableCell>{sc.year_of_enrollment || sc.year || '—'}</TableCell>
+                      <TableCell>{sc.register_number || '—'}</TableCell>
+                      <TableCell sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                        <TextField
+                          size="small"
+                          value={getSt(sc)}
+                          onChange={(e) => setStatusEdits({ ...statusEdits, [sc.id]: e.target.value })}
+                          sx={{ minWidth: 200 }}
+                        />
+                        <Button size="small" variant="contained" onClick={() => handleSaveScholarStatus(sc)} sx={{ bgcolor: '#0284c7' }}>
+                          Save
+                        </Button>
+                      </TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                        <Button size="small" onClick={() => openEditScholar(sc)} sx={{ mr: 0.5 }}>Edit</Button>
+                        <Button size="small" color="error" onClick={() => handleDeleteSupScholar(sc)}>Delete</Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          </Paper>
+
+          <Dialog open={schModalOpen} onClose={() => setSchModalOpen(false)} maxWidth="sm" fullWidth>
+            <DialogTitle fontWeight={700}>{editSchId ? 'Edit Scholar Details' : 'Add New Scholar'}</DialogTitle>
+            <form onSubmit={handleSaveSupScholar}>
+              <DialogContent dividers>
+                <TextField fullWidth size="small" label="Scholar Name *" required value={schNameF} onChange={(e) => setSchNameF(e.target.value)} sx={{ mb: 2 }} />
+                <TextField fullWidth size="small" label="Registration Number" value={schRegF} onChange={(e) => setSchRegF(e.target.value)} sx={{ mb: 2 }} />
+                <TextField fullWidth size="small" label="Department *" required value={schDeptF} onChange={(e) => setSchDeptF(e.target.value)} sx={{ mb: 2 }} />
+                <Grid container spacing={2} sx={{ mb: 2 }}>
+                  <Grid size={6}>
+                    <FormControl fullWidth size="small">
+                      <InputLabel>Category</InputLabel>
+                      <Select value={schCatF} label="Category" onChange={(e) => setSchCatF(e.target.value)}>
+                        <MenuItem value="Full-time">Full-time</MenuItem>
+                        <MenuItem value="Part-time Internal">Part-time Internal</MenuItem>
+                        <MenuItem value="Part-time External">Part-time External</MenuItem>
+                      </Select>
+                    </FormControl>
+                  </Grid>
+                  <Grid size={6}><TextField fullWidth size="small" type="number" label="Year of Enrollment" value={schYearF} onChange={(e) => setSchYearF(e.target.value)} /></Grid>
+                </Grid>
+                <TextField fullWidth size="small" label="Current Status" value={schStatF} onChange={(e) => setSchStatF(e.target.value)} />
+              </DialogContent>
+              <DialogActions>
+                <Button onClick={() => setSchModalOpen(false)}>Cancel</Button>
+                <Button type="submit" variant="contained" sx={{ bgcolor: '#0284c7' }}>Save</Button>
+              </DialogActions>
+            </form>
+          </Dialog>
+        </>
+      )}
+
+      {msg && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setMsg('')}>{msg}</Alert>}
+
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+        <Tabs value={tab} onChange={(_, v) => setTab(v)}>
+          <Tab label="Monthly Claim Form Submissions" />
+          <Tab label="Daily Reports" />
+        </Tabs>
+        {user.role === 'scholar' && (
+          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreatingNew(true)} sx={{ bgcolor: '#0284c7' }}>
+            + Create Monthly Report
+          </Button>
+        )}
+      </Box>
+
+      <TableContainer component={Paper} elevation={0} sx={{ border: '1px solid #e2e8f0', borderRadius: 2.5 }}>
+        <Table size="small">
+          <TableHead sx={{ bgcolor: '#f8fafc' }}>
+            <TableRow>
+              <TableCell><b>SCHOLAR NAME</b></TableCell>
+              <TableCell><b>DEPARTMENT</b></TableCell>
+              <TableCell><b>MONTH &amp; YEAR</b></TableCell>
+              <TableCell><b>STATUS</b></TableCell>
+              <TableCell><b>ACTION</b></TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {visibleReports.length === 0 ? (
+              <TableRow><TableCell colSpan={5} align="center" sx={{ py: 4, color: 'text.secondary' }}>No reports found for your scope.</TableCell></TableRow>
+            ) : visibleReports.map((r) => {
+              const isPendingForMe = actionRule && r.status === actionRule.from;
+              return (
+                <TableRow key={r.id} hover>
+                  <TableCell sx={{ fontWeight: 600 }}>{r.scholar_name}</TableCell>
+                  <TableCell>{r.department || '—'}</TableCell>
+                  <TableCell>{r.month_year || '—'}</TableCell>
+                  <TableCell><Chip label={r.status} size="small" color={r.status === 'VERIFIED' ? 'success' : isPendingForMe ? 'warning' : 'primary'} variant="outlined" /></TableCell>
+                  <TableCell sx={{ display: 'flex', gap: 1 }}>
+                    <Button
+                      size="small"
+                      variant={isPendingForMe ? 'contained' : 'outlined'}
+                      startIcon={<VisibilityIcon />}
+                      onClick={() => { setReviewReport(r); setRemarks(''); }}
+                      sx={isPendingForMe ? { bgcolor: '#0284c7' } : {}}
+                    >
+                      {isPendingForMe ? 'Review & Approve' : 'View Report'}
+                    </Button>
+                    {user.role === 'scholar' && (r.status === 'DRAFT' || r.status === 'RETURNED_TO_SCHOLAR') && (
+                      <Button size="small" variant="contained" onClick={() => setEditingReport(r)}>Edit</Button>
+                    )}
+                    {r.status === 'VERIFIED' && (
+                      <Button size="small" color="success" variant="outlined" startIcon={<PictureAsPdfIcon />} onClick={() => generateOfficialPdf(r)}>
+                        PDF
+                      </Button>
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </TableContainer>
+    </Box>
+  );
+}
