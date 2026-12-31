@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Box, Paper, TextField, Select, MenuItem, FormControl, InputLabel, Button,
-  Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Chip,
+  Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TablePagination, Chip,
   Dialog, DialogTitle, DialogContent, DialogActions, Checkbox, FormControlLabel,
   Grid, Typography, Alert
 } from '@mui/material';
@@ -19,7 +19,7 @@ const ALL_ROLES = [
   { key: 'chairman', label: 'Chairman' },
   { key: 'super_admin', label: 'Super Admin' },
 ];
-const GROUPS = ['FLABS', 'E&T', 'Management', 'B.Arch', 'ALL'];
+const GROUPS = ['FLABS', 'E&T', 'Management', 'B.Arch', 'EEC', 'SRMDC', 'ALL'];
 
 export default function AdminUsersPanel({ supervisors = [], scholars = [], onRefreshData }) {
   const [users, setUsers] = useState([]);
@@ -40,14 +40,25 @@ export default function AdminUsersPanel({ supervisors = [], scholars = [], onRef
   const [schMode, setSchMode] = useState('Full-time');
   const [schYear, setSchYear] = useState(2026);
   const [schRecId, setSchRecId] = useState(null);
+  const [primaryRole, setPrimaryRole] = useState('');
+  const [isActive, setIsActive] = useState(true);
+  const [userPassword, setUserPassword] = useState('');
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(50);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [panelErr, setPanelErr] = useState('');
 
   const load = async () => {
-    const data = await apiAdminListUsers();
-    setUsers(data);
+    try {
+      const data = await apiAdminListUsers();
+      setUsers(data);
+    } catch (ex) {
+      setPanelErr(ex.message || 'Failed to load users.');
+    }
   };
 
   useEffect(() => { load(); }, []);
+  useEffect(() => { setPage(0); }, [search, filterGroup, filterRole]);
 
   const filtered = users.filter((u) => {
     if (filterGroup && u.institution_group !== filterGroup) return false;
@@ -64,7 +75,7 @@ export default function AdminUsersPanel({ supervisors = [], scholars = [], onRef
   const handleOpenAdd = () => {
     setEditId(null);
     setFullName(''); setEmail(''); setEmpOrReg(''); setGroup('FLABS'); setDept('');
-    setRoles([]); setSupName(''); setSchMode('Full-time'); setSchYear(2026); setSchRecId(null); setErr('');
+    setRoles([]); setPrimaryRole(''); setIsActive(true); setUserPassword(''); setSupName(''); setSchMode('Full-time'); setSchYear(2026); setSchRecId(null); setErr('');
     setOpen(true);
   };
 
@@ -79,13 +90,18 @@ export default function AdminUsersPanel({ supervisors = [], scholars = [], onRef
       ? supervisors.find((sp) => (uGroup === 'ALL' || sp.business_unit === uGroup) && samePerson(sp.supervisor_name, rec.supervisor_name))
       : null;
 
+    const uRoles = (u.roles || []).map((r) => r.role);
+    const prim = (u.roles || []).find((r) => r.is_primary)?.role || uRoles[0] || '';
     setEditId(u.id);
     setFullName(u.full_name || '');
     setEmail(u.email || '');
     setEmpOrReg(u.employee_id || u.register_number || '');
     setGroup(uGroup);
     setDept(u.department || '');
-    setRoles((u.roles || []).map((r) => r.role));
+    setRoles(uRoles);
+    setPrimaryRole(prim);
+    setIsActive(u.is_active !== false);
+    setUserPassword('');
     setSupName(matchingSup ? matchingSup.supervisor_name : (rec?.supervisor_name || ''));
     setSchMode(rec?.category || 'Full-time');
     setSchYear(rec?.year_of_enrollment || rec?.year || 2026);
@@ -95,12 +111,19 @@ export default function AdminUsersPanel({ supervisors = [], scholars = [], onRef
   };
 
   const toggleRole = (rk) => {
-    setRoles((prev) => (prev.includes(rk) ? prev.filter((x) => x !== rk) : [...prev, rk]));
+    setRoles((prev) => {
+      const next = prev.includes(rk) ? prev.filter((x) => x !== rk) : [...prev, rk];
+      setPrimaryRole((curr) => (next.includes(curr) ? curr : (next[0] || '')));
+      return next;
+    });
   };
 
   const handleSave = async (e) => {
     e.preventDefault();
     if (roles.length === 0) { setErr('Select at least one role.'); return; }
+    const orderedRoles = primaryRole && roles.includes(primaryRole)
+      ? [primaryRole, ...roles.filter((r) => r !== primaryRole)]
+      : roles;
     try {
       const payload = {
         full_name: fullName,
@@ -108,8 +131,9 @@ export default function AdminUsersPanel({ supervisors = [], scholars = [], onRef
         employee_or_reg: empOrReg || null,
         institution_group: group,
         department: dept || null,
-        roles,
-        is_active: true,
+        roles: orderedRoles,
+        is_active: isActive,
+        password: userPassword.trim() || undefined,
         supervisor_name: supName || null,
         scholar_mode: schMode,
         scholar_year: Number(schYear) || 2026,
@@ -134,15 +158,22 @@ export default function AdminUsersPanel({ supervisors = [], scholars = [], onRef
 
   const confirmDelete = async () => {
     if (!deleteTarget) return;
-    await apiAdminDeleteUser(deleteTarget.id);
-    setDeleteTarget(null);
-    await load();
+    setPanelErr('');
+    try {
+      await apiAdminDeleteUser(deleteTarget.id);
+      setDeleteTarget(null);
+      await load();
+    } catch (ex) {
+      setDeleteTarget(null);
+      setPanelErr(ex.message || 'Failed to delete user.');
+    }
   };
 
   const groupSups = supervisors.filter((s) => group === 'ALL' || s.business_unit === group);
 
   return (
     <Box>
+      {panelErr && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setPanelErr('')}>{panelErr}</Alert>}
       <Paper sx={{ p: 2, mb: 2, display: 'flex', flexWrap: 'wrap', gap: 2, alignItems: 'center', justifyContent: 'space-between' }}>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center' }}>
           <TextField size="small" label="Search name, email, ID, dept" value={search} onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 240 }} />
@@ -183,9 +214,12 @@ export default function AdminUsersPanel({ supervisors = [], scholars = [], onRef
             </TableRow>
           </TableHead>
           <TableBody>
-            {filtered.map((u) => (
+            {(rowsPerPage > 0 ? filtered.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage) : filtered).map((u) => (
               <TableRow key={u.id} hover>
-                <TableCell sx={{ fontWeight: 600 }}>{u.full_name}</TableCell>
+                <TableCell sx={{ fontWeight: 600 }}>
+                  {u.full_name}
+                  {u.is_active === false && <Chip label="Inactive" size="small" color="error" variant="outlined" sx={{ ml: 1, height: 18, fontSize: '0.68rem' }} />}
+                </TableCell>
                 <TableCell>{u.email || '—'}</TableCell>
                 <TableCell>{u.employee_id || u.register_number || '—'}</TableCell>
                 <TableCell>{u.institution_group}</TableCell>
@@ -203,6 +237,18 @@ export default function AdminUsersPanel({ supervisors = [], scholars = [], onRef
             ))}
           </TableBody>
         </Table>
+        <TablePagination
+          component="div"
+          count={filtered.length}
+          page={page}
+          onPageChange={(_, newPage) => setPage(newPage)}
+          rowsPerPage={rowsPerPage}
+          onRowsPerPageChange={(e) => {
+            setRowsPerPage(parseInt(e.target.value, 10));
+            setPage(0);
+          }}
+          rowsPerPageOptions={[25, 50, 100, { label: 'All', value: -1 }]}
+        />
       </TableContainer>
 
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth="sm" fullWidth>
@@ -224,6 +270,24 @@ export default function AdminUsersPanel({ supervisors = [], scholars = [], onRef
               </Grid>
             </Grid>
             <TextField fullWidth size="small" label="Department" value={dept} onChange={(e) => setDept(e.target.value)} sx={{ mb: 2 }} />
+            <Grid container spacing={2} sx={{ mb: 2, alignItems: 'center' }}>
+              <Grid size={7}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  type="password"
+                  label={editId ? 'Reset Password (optional)' : 'Initial Password (default: 123456)'}
+                  value={userPassword}
+                  onChange={(e) => setUserPassword(e.target.value)}
+                />
+              </Grid>
+              <Grid size={5}>
+                <FormControlLabel
+                  control={<Checkbox size="small" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />}
+                  label="Active Account"
+                />
+              </Grid>
+            </Grid>
             <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 1 }}>Assigned Roles *</Typography>
             <Grid container spacing={1} sx={{ mb: 2 }}>
               {ALL_ROLES.map((r) => (
@@ -235,6 +299,16 @@ export default function AdminUsersPanel({ supervisors = [], scholars = [], onRef
                 </Grid>
               ))}
             </Grid>
+            {roles.length > 1 && (
+              <FormControl fullWidth size="small" sx={{ mb: 2 }}>
+                <InputLabel>Primary Role</InputLabel>
+                <Select value={primaryRole || roles[0]} label="Primary Role" onChange={(e) => setPrimaryRole(e.target.value)}>
+                  {roles.map((rk) => (
+                    <MenuItem key={rk} value={rk}>{ALL_ROLES.find((a) => a.key === rk)?.label || rk}</MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            )}
             {roles.includes('scholar') && (
               <Paper variant="outlined" sx={{ p: 2, bgcolor: '#f8fafc' }}>
                 <Typography variant="caption" fontWeight={700} color="primary">SCHOLAR → SUPERVISOR MAPPING</Typography>

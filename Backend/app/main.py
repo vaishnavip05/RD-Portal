@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg2 import errors as pg_errors
 from psycopg2.extras import Json
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .db import get_conn, query_all, query_one
 
@@ -274,14 +274,14 @@ def enforce_group_access(current_user: dict, target_group: str, allowed_roles: s
 # PYDANTIC SCHEMAS
 # =====================================================================
 class LoginReq(BaseModel):
-    identifier: str
-    password: str
-    selected_group: Optional[str] = None
+    identifier: str = Field(..., min_length=1, max_length=254)
+    password: str = Field(..., min_length=1, max_length=128)
+    selected_group: Optional[str] = Field(default=None, max_length=40)
 
 
 class ChangePasswordReq(BaseModel):
-    current_password: str
-    new_password: str
+    current_password: str = Field(..., min_length=1, max_length=128)
+    new_password: str = Field(..., min_length=6, max_length=128)
 
 
 class ReportReq(BaseModel):
@@ -325,7 +325,7 @@ RoleLiteral = Literal[
     "scholar", "supervisor", "hod", "rd_coordinator",
     "deputy_dean", "dean", "chairman", "super_admin",
 ]
-GroupLiteral = Literal["FLABS", "E&T", "Management", "B.Arch", "SEAD", "ALL"]
+GroupLiteral = Literal["FLABS", "E&T", "Management", "B.Arch", "SEAD", "EEC", "SRMDC", "ALL"]
 
 
 class AdminUserReq(BaseModel):
@@ -344,10 +344,10 @@ class AdminUserReq(BaseModel):
 
 
 class PublicationReq(BaseModel):
-    business_unit: str
-    department: str
-    year: int
-    paper_title: str
+    business_unit: str = Field(..., min_length=1, max_length=40)
+    department: str = Field(..., min_length=1, max_length=120)
+    year: int = Field(..., ge=2000, le=2035)
+    paper_title: str = Field(..., min_length=1, max_length=500)
     author: Optional[str] = None
     publication_date: Optional[str] = None
     indexing_type: Optional[str] = "Scopus"
@@ -361,10 +361,10 @@ class PublicationReq(BaseModel):
 
 
 class PatentReq(BaseModel):
-    business_unit: str
-    department: str
-    year: int
-    patent_title: str
+    business_unit: str = Field(..., min_length=1, max_length=40)
+    department: str = Field(..., min_length=1, max_length=120)
+    year: int = Field(..., ge=2000, le=2035)
+    patent_title: str = Field(..., min_length=1, max_length=500)
     applicant_name: Optional[str] = None
     inventors: Optional[str] = None
     patent_category: Optional[str] = "Utility"
@@ -378,10 +378,10 @@ class PatentReq(BaseModel):
 
 
 class FundedReq(BaseModel):
-    business_unit: str
-    department: str
-    year: int
-    project_title: str
+    business_unit: str = Field(..., min_length=1, max_length=40)
+    department: str = Field(..., min_length=1, max_length=120)
+    year: int = Field(..., ge=2000, le=2035)
+    project_title: str = Field(..., min_length=1, max_length=500)
     principal_investigator: Optional[str] = None
     co_investigators: Optional[str] = None
     funding_agency: Optional[str] = None
@@ -393,10 +393,10 @@ class FundedReq(BaseModel):
 
 
 class ConsultancyReq(BaseModel):
-    business_unit: str
-    department: str
-    year: int
-    project_title: str
+    business_unit: str = Field(..., min_length=1, max_length=40)
+    department: str = Field(..., min_length=1, max_length=120)
+    year: int = Field(..., ge=2000, le=2035)
+    project_title: str = Field(..., min_length=1, max_length=500)
     faculty_name: Optional[str] = None
     faculty_designation: Optional[str] = None
     faculty_erp_id: Optional[str] = None
@@ -410,11 +410,11 @@ class ConsultancyReq(BaseModel):
 
 
 class SupervisorReq(BaseModel):
-    business_unit: str
-    department: str
-    year: int
-    employee_id: str
-    supervisor_name: str
+    business_unit: str = Field(..., min_length=1, max_length=40)
+    department: str = Field(..., min_length=1, max_length=120)
+    year: int = Field(..., ge=2000, le=2035)
+    employee_id: str = Field(..., min_length=1, max_length=60)
+    supervisor_name: str = Field(..., min_length=1, max_length=200)
     year_of_phd: Optional[str] = None
     discipline: Optional[str] = None
     research_area: Optional[str] = None
@@ -423,15 +423,15 @@ class SupervisorReq(BaseModel):
 
 
 class ScholarReq(BaseModel):
-    business_unit: str
-    department: str
-    year: int
-    register_number: str
+    business_unit: str = Field(..., min_length=1, max_length=40)
+    department: str = Field(..., min_length=1, max_length=120)
+    year: int = Field(..., ge=2000, le=2035)
+    register_number: str = Field(..., min_length=1, max_length=60)
     application_number: Optional[str] = None
-    scholar_name: str
+    scholar_name: str = Field(..., min_length=1, max_length=200)
     programme: Optional[str] = "Ph.D"
     supervisor_name: Optional[str] = None
-    year_of_enrollment: Optional[int] = 2026
+    year_of_enrollment: Optional[int] = Field(default=2026, ge=2000, le=2035)
     category: Optional[str] = "Full-time"
     research_area: Optional[str] = None
     status: Optional[str] = "Ongoing"
@@ -440,12 +440,12 @@ class ScholarReq(BaseModel):
 
 
 class AwardReq(BaseModel):
-    business_unit: str
-    department: str
-    year: int
+    business_unit: str = Field(..., min_length=1, max_length=40)
+    department: str = Field(..., min_length=1, max_length=120)
+    year: int = Field(..., ge=2000, le=2035)
     award_id: Optional[str] = None
-    faculty_name: str
-    award_name: str
+    faculty_name: str = Field(..., min_length=1, max_length=200)
+    award_name: str = Field(..., min_length=1, max_length=500)
     awarding_org: Optional[str] = None
     award_category: Optional[str] = "State"
     proof_link: Optional[str] = None
@@ -460,46 +460,98 @@ def health():
     return {"status": "ok", "database": "postgresql"}
 
 
-# API4: Thread-safe sliding-window rate limiter for failed logins (per client IP).
+# API4: Thread-safe sliding-window rate limiter for failed logins (per client IP + per email).
 LOGIN_MAX_FAILS = int(os.getenv("LOGIN_MAX_FAILS", "6"))
 LOGIN_WINDOW_SEC = int(os.getenv("LOGIN_WINDOW_SEC", "60"))
+TRUST_PROXY_HEADERS = os.getenv("TRUST_PROXY_HEADERS", "false").strip().lower() in ("1", "true", "yes")
+LOGIN_MAX_TRACKED_KEYS = int(os.getenv("LOGIN_MAX_TRACKED_KEYS", "10000"))
 MAX_REPORT_DATA_BYTES = int(os.getenv("MAX_REPORT_DATA_BYTES", str(5 * 1024 * 1024)))  # 5 MB JSON
 MAX_PDF_PROOF_BYTES = int(os.getenv("MAX_PDF_PROOF_BYTES", str(1 * 1024 * 1024)))  # 1 MB PDF
 
 _login_fails: Dict[str, deque] = defaultdict(deque)
 _login_lock = threading.Lock()
+_login_last_prune = 0.0
 
 
 def _client_ip(request: Request) -> str:
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()
+    if TRUST_PROXY_HEADERS:
+        fwd = request.headers.get("x-forwarded-for")
+        if fwd:
+            # Use rightmost hop appended by the trusted proxy (client cannot spoof the end).
+            return fwd.split(",")[-1].strip()
     return request.client.host if request.client else "unknown"
 
 
-def _check_login_rate_limit(ip: str):
-    now = time.monotonic()
-    with _login_lock:
-        q = _login_fails[ip]
+def _prune_login_fails_unlocked(now: float):
+    global _login_last_prune
+    if now - _login_last_prune < LOGIN_WINDOW_SEC and len(_login_fails) < LOGIN_MAX_TRACKED_KEYS:
+        return
+    _login_last_prune = now
+    expired_keys = []
+    for k, q in _login_fails.items():
         while q and now - q[0] > LOGIN_WINDOW_SEC:
             q.popleft()
-        if len(q) >= LOGIN_MAX_FAILS:
-            retry_after = max(1, int(LOGIN_WINDOW_SEC - (now - q[0])))
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many failed login attempts. Please try again later.",
-                headers={"Retry-After": str(retry_after)},
-            )
+        if not q:
+            expired_keys.append(k)
+    for k in expired_keys:
+        _login_fails.pop(k, None)
+    if len(_login_fails) > LOGIN_MAX_TRACKED_KEYS:
+        for k in list(_login_fails.keys())[: len(_login_fails) - LOGIN_MAX_TRACKED_KEYS]:
+            _login_fails.pop(k, None)
 
 
-def _record_login_failure(ip: str):
+def _rate_keys(ip: str, email: Optional[str] = None) -> List[str]:
+    keys = [f"ip:{ip}"]
+    if email:
+        keys.append(f"email:{email.strip().lower()}")
+    return keys
+
+
+def _check_login_rate_limit(ip: str, email: Optional[str] = None):
+    now = time.monotonic()
     with _login_lock:
-        _login_fails[ip].append(time.monotonic())
+        _prune_login_fails_unlocked(now)
+        for key in _rate_keys(ip, email):
+            q = _login_fails.get(key)
+            if not q:
+                continue
+            while q and now - q[0] > LOGIN_WINDOW_SEC:
+                q.popleft()
+            if not q:
+                _login_fails.pop(key, None)
+                continue
+            if len(q) >= LOGIN_MAX_FAILS:
+                retry_after = max(1, int(LOGIN_WINDOW_SEC - (now - q[0])))
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many failed login attempts. Please try again later.",
+                    headers={"Retry-After": str(retry_after)},
+                )
 
 
-def _clear_login_failures(ip: str):
+def _record_login_failure(ip: str, email: Optional[str] = None):
+    now = time.monotonic()
     with _login_lock:
-        _login_fails.pop(ip, None)
+        _prune_login_fails_unlocked(now)
+        for key in _rate_keys(ip, email):
+            _login_fails[key].append(now)
+
+
+def _clear_login_failures(ip: str, email: Optional[str] = None):
+    with _login_lock:
+        for key in _rate_keys(ip, email):
+            _login_fails.pop(key, None)
+
+
+MAX_RAW_DATA_BYTES = int(os.getenv("MAX_RAW_DATA_BYTES", str(64 * 1024)))  # 64 KB
+
+
+def _validate_raw_data_size(raw_data: Dict[str, Any]):
+    if len(json.dumps(raw_data or {}).encode("utf-8")) > MAX_RAW_DATA_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Metadata payload (raw_data) exceeds the 64 KB maximum size.",
+        )
 
 
 def _validate_report_payload_sizes(report_data: Dict[str, Any]):
@@ -538,8 +590,9 @@ def _validate_report_payload_sizes(report_data: Dict[str, Any]):
 @app.post("/api/auth/login")
 def login(req: LoginReq, request: Request):
     ip = _client_ip(request)
-    _check_login_rate_limit(ip)
     ident = req.identifier.strip()
+    email_key = ident.lower() if "@" in ident else None
+    _check_login_rate_limit(ip, email_key)
     if not ident or not req.password:
         raise HTTPException(status_code=400, detail="Please enter your email ID and password.")
 
@@ -558,15 +611,15 @@ def login(req: LoginReq, request: Request):
     )
     if not user:
         verify_password(DUMMY_PASSWORD_HASH, req.password)
-        _record_login_failure(ip)
+        _record_login_failure(ip, email_key)
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
     ok, needs_rehash = verify_password(user.get("password_hash"), req.password)
     if not ok:
-        _record_login_failure(ip)
+        _record_login_failure(ip, email_key)
         raise HTTPException(status_code=401, detail="Invalid email or password.")
 
-    _clear_login_failures(ip)
+    _clear_login_failures(ip, email_key)
 
     if needs_rehash:
         with get_conn() as conn:
@@ -873,6 +926,34 @@ def upsert_report(req: ReportReq, current_user: dict = Depends(get_current_user)
                 detail=f"Invalid status transition: {cur_status} → {next_status}.",
             )
 
+    # API1/API6: Enforce stage-specific return authority & Daily Report supervisor-only boundary.
+    return_role_title = "Super Admin"
+    if next_status == "RETURNED_TO_SCHOLAR":
+        cur_st = existing.get("status") if existing else "DRAFT"
+        if target_type == "DAILY":
+            allowed_return_roles = [("supervisor", "Research Supervisor")] if cur_st == "SUBMITTED_TO_SUPERVISOR" else []
+        else:
+            stage_return_map = {
+                "SUBMITTED_TO_SUPERVISOR": [("supervisor", "Research Supervisor")],
+                "SUPERVISOR_APPROVED": [("hod", "Head of Department")],
+                "HOD_APPROVED": [("deputy_dean", "Deputy Dean Research")],
+                "DEPUTY_DEAN_APPROVED": [("dean", "Dean")] + ([("deputy_dean", "Deputy Dean Research")] if norm_group(target_bu) == "FLABS" else []),
+            }
+            allowed_return_roles = stage_return_map.get(cur_st, [])
+        matched_title = next(
+            (title for rn, title in allowed_return_roles if _can_review_report_as_role(current_user, rn, target_bu, target_dept, target_sup)),
+            None,
+        )
+        if not is_admin:
+            if not matched_title:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Access denied: you can only return a report that is currently pending your review stage.",
+                )
+            return_role_title = matched_title
+        elif matched_title:
+            return_role_title = matched_title
+
     # API1 BOLA: verify object-level ownership & scope server-side.
     if not is_admin:
         if next_status in ("DRAFT", "SUBMITTED_TO_SUPERVISOR"):
@@ -894,15 +975,8 @@ def upsert_report(req: ReportReq, current_user: dict = Depends(get_current_user)
             is_flabs_dd = norm_group(target_bu) == "FLABS" and _can_review_report_as_role(current_user, "deputy_dean", target_bu, target_dept, target_sup)
             if not (is_grp_dean or is_flabs_dd):
                 raise HTTPException(status_code=403, detail="Access denied: this report is outside your Dean verification scope.")
-        elif next_status == "RETURNED_TO_SCHOLAR":
-            can_return = any(
-                _can_review_report_as_role(current_user, rn, target_bu, target_dept, target_sup)
-                for rn in ("supervisor", "hod", "deputy_dean", "dean")
-            )
-            if not can_return:
-                raise HTTPException(status_code=403, detail="Access denied: this report is outside your review scope.")
 
-    rid = req.id or f"rpt_{int(time.time() * 1000)}"
+    rid = req.id or f"rpt_{int(time.time() * 1000)}_{uuid.uuid4().hex[:8]}"
     submitted_ts = "NOW()" if next_status == "SUBMITTED_TO_SUPERVISOR" else "NULL"
     verified_ts = "NOW()" if next_status == "VERIFIED" else "NULL"
 
@@ -914,6 +988,32 @@ def upsert_report(req: ReportReq, current_user: dict = Depends(get_current_user)
     eff_dept = existing["department"] if existing else req.department
     eff_bu = existing["business_unit"] if existing else req.business_unit
     eff_type = existing["report_type"] if existing else req.report_type
+
+    # API6: Prevent duplicate MONTHLY reports for the same scholar & month_year on new creation.
+    if not existing and (eff_type or "MONTHLY").upper() == "MONTHLY" and (req.month_year or "").strip():
+        if eff_reg_no:
+            dup = query_one(
+                """SELECT id FROM public.monthly_reports
+                   WHERE UPPER(COALESCE(report_type,'MONTHLY')) = 'MONTHLY'
+                     AND UPPER(register_number) = UPPER(%s)
+                     AND LOWER(TRIM(COALESCE(month_year,''))) = LOWER(TRIM(%s))
+                   LIMIT 1""",
+                (eff_reg_no, req.month_year),
+            )
+        else:
+            dup = query_one(
+                """SELECT id FROM public.monthly_reports
+                   WHERE UPPER(COALESCE(report_type,'MONTHLY')) = 'MONTHLY'
+                     AND scholar_id = %s
+                     AND LOWER(TRIM(COALESCE(month_year,''))) = LOWER(TRIM(%s))
+                   LIMIT 1""",
+                (eff_scholar_id, req.month_year),
+            )
+        if dup:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"A monthly report for '{req.month_year}' already exists. Please edit your existing report instead.",
+            )
 
     # API3 BOPLA: preserve server-side auditTrail — never trust client-supplied history.
     prev_rd = (existing.get("report_data") or {}) if existing else {}
@@ -932,7 +1032,7 @@ def upsert_report(req: ReportReq, current_user: dict = Depends(get_current_user)
         "HOD_APPROVED": "Head of Department",
         "DEPUTY_DEAN_APPROVED": "Deputy Dean Research",
         "VERIFIED": "Research Supervisor" if target_type == "DAILY" else ("Deputy Dean Research" if norm_group(target_bu) == "FLABS" and "dean" not in roles else "Dean"),
-        "RETURNED_TO_SCHOLAR": "Reviewer",
+        "RETURNED_TO_SCHOLAR": return_role_title,
     }
     if next_status != "DRAFT" and (not existing or next_status != prev_status):
         server_trail.append({
@@ -1096,7 +1196,7 @@ def sup_update_scholar(
             ):
                 raise HTTPException(status_code=403, detail="You can only edit scholars assigned to you.")
 
-            old_name, old_reg = old["scholar_name"], old["register_number"]
+            old_name, old_reg, old_bu, old_sup = old["scholar_name"], old["register_number"], (old["business_unit"] or ""), (old["supervisor_name"] or "")
             cur.execute(
                 """
                 UPDATE public.research_scholars
@@ -1121,19 +1221,22 @@ def sup_update_scholar(
 
             if old_reg:
                 cur.execute(
-                    "UPDATE public.scholar_current_status SET scholar_name=%s, register_number=%s, department=%s, current_status=%s WHERE UPPER(register_number)=UPPER(%s)",
-                    (req.scholar_name, req.register_number, req.department, req.current_status, old_reg),
+                    "UPDATE public.scholar_current_status SET scholar_name=%s, register_number=%s, department=%s, current_status=%s WHERE UPPER(register_number)=UPPER(%s) AND COALESCE(business_unit,'')=%s",
+                    (req.scholar_name, req.register_number, req.department, req.current_status, old_reg, old_bu),
+                )
+                cur.execute(
+                    "UPDATE public.monthly_reports SET scholar_name=%s, register_number=%s, department=%s WHERE UPPER(register_number)=UPPER(%s) AND COALESCE(business_unit,'')=%s",
+                    (req.scholar_name, req.register_number, req.department, old_reg, old_bu),
                 )
             else:
                 cur.execute(
-                    "UPDATE public.scholar_current_status SET scholar_name=%s, register_number=%s, department=%s, current_status=%s WHERE LOWER(scholar_name)=LOWER(%s)",
-                    (req.scholar_name, req.register_number, req.department, req.current_status, old_name),
+                    "UPDATE public.scholar_current_status SET scholar_name=%s, register_number=%s, department=%s, current_status=%s WHERE LOWER(scholar_name)=LOWER(%s) AND COALESCE(business_unit,'')=%s AND LOWER(COALESCE(supervisor_name,''))=LOWER(%s)",
+                    (req.scholar_name, req.register_number, req.department, req.current_status, old_name, old_bu, old_sup),
                 )
-
-            cur.execute(
-                "UPDATE public.monthly_reports SET scholar_name=%s, register_number=%s, department=%s WHERE LOWER(scholar_name)=LOWER(%s)",
-                (req.scholar_name, req.register_number, req.department, old_name),
-            )
+                cur.execute(
+                    "UPDATE public.monthly_reports SET scholar_name=%s, register_number=%s, department=%s WHERE LOWER(scholar_name)=LOWER(%s) AND COALESCE(business_unit,'')=%s AND LOWER(COALESCE(supervisor_name,''))=LOWER(%s)",
+                    (req.scholar_name, req.register_number, req.department, old_name, old_bu, old_sup),
+                )
             conn.commit()
             return updated
 
@@ -1147,7 +1250,7 @@ def sup_delete_scholar(
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT scholar_name, register_number, supervisor_name FROM public.research_scholars WHERE id = %s",
+                "SELECT scholar_name, register_number, supervisor_name, business_unit FROM public.research_scholars WHERE id = %s",
                 (scholar_uuid,),
             )
             old = cur.fetchone()
@@ -1159,16 +1262,17 @@ def sup_delete_scholar(
             ):
                 raise HTTPException(status_code=403, detail="You can only delete scholars assigned to you.")
 
+            old_bu, old_sup = (old["business_unit"] or ""), (old["supervisor_name"] or "")
             cur.execute("DELETE FROM public.portal_users WHERE scholar_record_id = %s", (scholar_uuid,))
             if old["register_number"]:
                 cur.execute(
-                    "DELETE FROM public.scholar_current_status WHERE UPPER(register_number) = UPPER(%s)",
-                    (old["register_number"],),
+                    "DELETE FROM public.scholar_current_status WHERE UPPER(register_number) = UPPER(%s) AND COALESCE(business_unit,'') = %s",
+                    (old["register_number"], old_bu),
                 )
             else:
                 cur.execute(
-                    "DELETE FROM public.scholar_current_status WHERE LOWER(scholar_name) = LOWER(%s)",
-                    (old["scholar_name"],),
+                    "DELETE FROM public.scholar_current_status WHERE LOWER(scholar_name) = LOWER(%s) AND COALESCE(business_unit,'') = %s AND LOWER(COALESCE(supervisor_name,'')) = LOWER(%s)",
+                    (old["scholar_name"], old_bu, old_sup),
                 )
             cur.execute("DELETE FROM public.research_scholars WHERE id = %s", (scholar_uuid,))
             conn.commit()
@@ -1184,6 +1288,7 @@ def create_publication(
     current_user: dict = Depends(require_roles("rd_coordinator", "super_admin")),
 ):
     enforce_group_access(current_user, req.business_unit, {"rd_coordinator"})
+    _validate_raw_data_size(req.raw_data)
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -1210,6 +1315,7 @@ def create_patent(
     current_user: dict = Depends(require_roles("rd_coordinator", "super_admin")),
 ):
     enforce_group_access(current_user, req.business_unit, {"rd_coordinator"})
+    _validate_raw_data_size(req.raw_data)
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -1238,6 +1344,7 @@ def create_funded(
     current_user: dict = Depends(require_roles("rd_coordinator", "super_admin")),
 ):
     enforce_group_access(current_user, req.business_unit, {"rd_coordinator"})
+    _validate_raw_data_size(req.raw_data)
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -1266,6 +1373,7 @@ def create_consultancy(
     enforce_group_access(current_user, req.business_unit, {"rd_coordinator"})
     if req.business_unit != "E&T":
         raise HTTPException(status_code=403, detail="Consultancy projects upload is restricted to E&T.")
+    _validate_raw_data_size(req.raw_data)
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -1292,6 +1400,7 @@ def create_supervisor(
     current_user: dict = Depends(require_roles("rd_coordinator", "super_admin")),
 ):
     enforce_group_access(current_user, req.business_unit, {"rd_coordinator"})
+    _validate_raw_data_size(req.raw_data)
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -1317,6 +1426,7 @@ def create_scholar(
     current_user: dict = Depends(require_roles("rd_coordinator", "super_admin")),
 ):
     enforce_group_access(current_user, req.business_unit, {"rd_coordinator"})
+    _validate_raw_data_size(req.raw_data)
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -1345,6 +1455,7 @@ def create_award(
     current_user: dict = Depends(require_roles("rd_coordinator", "super_admin")),
 ):
     enforce_group_access(current_user, req.business_unit, {"rd_coordinator"})
+    _validate_raw_data_size(req.raw_data)
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(

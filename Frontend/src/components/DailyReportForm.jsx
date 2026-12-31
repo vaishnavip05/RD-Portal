@@ -28,10 +28,10 @@ export default function DailyReportForm({ user, scholarRecord = {}, initialRepor
   const [monthYear, setMonthYear] = useState(initialReport?.month_year || 'December 2026');
   const [period, setPeriod] = useState(initialReport?.period || '14/11/2026 to 13/12/2026');
 
-  // Scholar & Supervisor Details
-  const [scholarName, setScholarName] = useState(initialReport?.scholar_name || user.name || '');
-  const [supervisorName, setSupervisorName] = useState(defaultSupervisor);
-  const [department, setDepartment] = useState(defaultDept);
+  // Scholar & Supervisor Details (authoritative identity fields are read-only, matching MonthlyReportForm & backend)
+  const scholarName = initialReport?.scholar_name || user.name || '';
+  const supervisorName = defaultSupervisor;
+  const department = defaultDept;
   const [institution, setInstitution] = useState(rd.institution || 'SRM Institute of Science & Technology, Ramapuram');
   const [joiningDate, setJoiningDate] = useState(rd.joiningDate || '');
   const [reportingPerson, setReportingPerson] = useState(rd.reportingPerson || defaultSupervisor);
@@ -122,15 +122,15 @@ export default function DailyReportForm({ user, scholarRecord = {}, initialRepor
           <TableBody>
             <TableRow>
               <TableCell sx={{ width: '36%', fontWeight: 700, color: '#1e3a5f' }}>Name of the Scholar</TableCell>
-              <TableCell><TextField fullWidth size="small" value={scholarName} onChange={(e) => setScholarName(e.target.value)} slotProps={{ input: { sx: { fontWeight: 700 } } }} /></TableCell>
+              <TableCell><Typography variant="body2" fontWeight={700}>{scholarName || '—'}</Typography></TableCell>
             </TableRow>
             <TableRow>
               <TableCell sx={{ fontWeight: 700, color: '#1e3a5f' }}>Name of the Supervisor</TableCell>
-              <TableCell><TextField fullWidth size="small" value={supervisorName} onChange={(e) => setSupervisorName(e.target.value)} slotProps={{ input: { sx: { fontWeight: 700 } } }} /></TableCell>
+              <TableCell><Typography variant="body2" fontWeight={700}>{supervisorName || '—'}</Typography></TableCell>
             </TableRow>
             <TableRow>
               <TableCell sx={{ fontWeight: 700, color: '#1e3a5f' }}>Name of the Department</TableCell>
-              <TableCell><TextField fullWidth size="small" value={department} onChange={(e) => setDepartment(e.target.value)} /></TableCell>
+              <TableCell><Typography variant="body2" fontWeight={700}>{department || '—'}</Typography></TableCell>
             </TableRow>
             <TableRow>
               <TableCell sx={{ fontWeight: 700, color: '#1e3a5f' }}>Name of the Institution</TableCell>

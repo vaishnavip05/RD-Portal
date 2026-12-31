@@ -98,9 +98,34 @@ export default function DashboardContent({ section, setSection, selectedNode, on
       .sort((a, b) => b.value - a.value);
   };
 
+  const currentNodeId = selectedNode?.id || 'root_all_colleges';
+
+  // Empty-state placeholder for institutions without uploaded datasets (applies across ALL tabs)
+  if (currentNodeId === 'college_dental' || currentNodeId === 'college_eec' || currentNodeId === 'campus_trichy') {
+    const backTarget = currentNodeId === 'campus_trichy' ? 'root_all_colleges' : 'campus_ramapuram';
+    const backLabel = currentNodeId === 'campus_trichy' ? 'Back to ALL CAMPUSES' : 'Back to SRM Ramapuram';
+    return (
+      <Box>
+        <Button
+          variant="outlined"
+          size="small"
+          startIcon={<ArrowBackIcon />}
+          onClick={() => { setSection('home'); onSelectScope(backTarget); }}
+          sx={{ mb: 2, fontWeight: 600 }}
+        >
+          {backLabel}
+        </Button>
+        <Paper sx={{ p: 4, borderRadius: 3, textAlign: 'center', border: '1px solid #e2e8f0' }}>
+          <Typography variant="h5" fontWeight={800} gutterBottom>{selectedNode?.label}</Typography>
+          <Typography variant="body2" color="text.secondary">Research dataset for this institution will appear here once uploaded.</Typography>
+        </Paper>
+      </Box>
+    );
+  }
+
   // ALL CAMPUSES / CAMPUS / COLLEGE hierarchy drill-down
   if (!groupKey && !deptName && section === 'home') {
-    const nodeId = selectedNode?.id || 'root_all_colleges';
+    const nodeId = currentNodeId;
 
     if (nodeId === 'campus_ramapuram') {
       return (
@@ -183,20 +208,6 @@ export default function DashboardContent({ section, setSection, selectedNode, on
               </Grid>
             ))}
           </Grid>
-        </Box>
-      );
-    }
-
-    if (nodeId === 'college_dental' || nodeId === 'college_eec' || nodeId === 'campus_trichy') {
-      return (
-        <Box>
-          <Button variant="outlined" size="small" startIcon={<ArrowBackIcon />} onClick={() => onSelectScope('root_all_colleges')} sx={{ mb: 2, fontWeight: 600 }}>
-            Back to ALL CAMPUSES
-          </Button>
-          <Paper sx={{ p: 4, borderRadius: 3, textAlign: 'center', border: '1px solid #e2e8f0' }}>
-            <Typography variant="h5" fontWeight={800} gutterBottom>{selectedNode?.label}</Typography>
-            <Typography variant="body2" color="text.secondary">Research dataset for this institution will appear here once uploaded.</Typography>
-          </Paper>
         </Box>
       );
     }
@@ -383,7 +394,7 @@ export default function DashboardContent({ section, setSection, selectedNode, on
   // OVERVIEW SECTION
   if (section === 'home') {
     const kpis = [
-      { label: 'TOTAL FACULTY', val: totalFaculty, note: 'Faculty members', color: '#eab308', go: 'home' },
+      { label: 'TOTAL FACULTY', val: totalFaculty, note: 'Faculty members', color: '#eab308', go: null },
       { label: 'PUBLICATIONS', val: pubs.length, note: 'Scopus publications', color: '#10b981', go: 'publications' },
       { label: 'PATENT RECORDS', val: patents.length, note: 'Patents filed / recorded', color: '#0284c7', go: 'patents' },
       { label: 'GRANTED PATENTS', val: grantedPatents, note: 'Granted status', color: '#eab308', go: 'patents' },
@@ -392,6 +403,9 @@ export default function DashboardContent({ section, setSection, selectedNode, on
       { label: 'RESEARCH SUPERVISORS', val: supervisors.length, note: 'Research guides', color: '#eab308', go: 'people' },
       { label: 'RESEARCH SCHOLARS', val: scholars.length, note: 'Registered scholars', color: '#10b981', go: 'people' },
       { label: 'FUNDED PROJECTS', val: funded.length, note: 'Projects awarded', color: '#0284c7', go: 'funded' },
+      ...(!groupKey || groupKey === 'E&T'
+        ? [{ label: 'CONSULTANCY PROJECTS', val: consultancy.length, note: 'Industry consultancy', color: '#10b981', go: 'funded' }]
+        : []),
     ];
     return (
       <Box>
@@ -399,7 +413,7 @@ export default function DashboardContent({ section, setSection, selectedNode, on
         <Grid container spacing={2} sx={{ mb: 3 }}>
           {kpis.map((k) => (
             <Grid size={{ xs: 12, sm: 6, md: 2.4 }} key={k.label}>
-              <KpiCard label={k.label} value={k.val} note={k.note} accentColor={k.color} onClick={() => setSection(k.go)} />
+              <KpiCard label={k.label} value={k.val} note={k.note} accentColor={k.color} onClick={k.go ? () => setSection(k.go) : undefined} />
             </Grid>
           ))}
         </Grid>

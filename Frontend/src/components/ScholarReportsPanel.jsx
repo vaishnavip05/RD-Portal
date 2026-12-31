@@ -12,6 +12,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import { apiFetchReports, apiSaveReport, apiUpdateScholarStatus, apiSupCreateScholar, apiSupUpdateScholar, apiSupDeleteScholar } from '../api';
 import { normName, samePerson, getCategoryChipSx } from '../nameUtils';
+import { FLABS_DEPTS, ENT_DEPTS, MGMT_DEPTS } from '../scopeData';
 import MonthlyReportForm from './MonthlyReportForm';
 import DailyReportForm from './DailyReportForm';
 
@@ -59,6 +60,8 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
   const [remarks, setRemarks] = useState('');
   const [statusEdits, setStatusEdits] = useState({});
   const [msg, setMsg] = useState('');
+  const [errMsg, setErrMsg] = useState('');
+  const [schErr, setSchErr] = useState('');
   const [schModalOpen, setSchModalOpen] = useState(false);
   const [editSchId, setEditSchId] = useState(null);
   const [schNameF, setSchNameF] = useState('');
@@ -70,11 +73,24 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
   const [deleteScholarTarget, setDeleteScholarTarget] = useState(null);
 
   const load = async () => {
-    const data = await apiFetchReports();
-    setReports(data);
+    try {
+      const data = await apiFetchReports();
+      setReports(data);
+    } catch (ex) {
+      setErrMsg(ex.message || 'Failed to load reports.');
+    }
   };
 
   useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    setReviewReport(null);
+    setEditingReport(null);
+    setCreatingNew(false);
+    setCreatingNewDaily(false);
+    setRemarks('');
+    setErrMsg('');
+  }, [user.role]);
 
   const statusMap = {};
   statuses.forEach((st) => {
@@ -93,21 +109,27 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
     : [];
 
   const handleSaveScholarStatus = async (sc) => {
+    setErrMsg('');
     const newVal = getSt(sc);
-    await apiUpdateScholarStatus({
-      register_number: sc.register_number || null,
-      scholar_name: sc.scholar_name,
-      supervisor_name: sc.supervisor_name || user.name,
-      department: sc.department,
-      business_unit: sc.business_unit,
-      current_status: newVal,
-    });
-    if (onRefreshData) onRefreshData();
-    setMsg(`Updated status for ${sc.scholar_name} to "${newVal}".`);
+    try {
+      await apiUpdateScholarStatus({
+        register_number: sc.register_number || null,
+        scholar_name: sc.scholar_name,
+        supervisor_name: sc.supervisor_name || user.name,
+        department: sc.department,
+        business_unit: sc.business_unit,
+        current_status: newVal,
+      });
+      if (onRefreshData) onRefreshData();
+      setMsg(`Updated status for ${sc.scholar_name} to "${newVal}".`);
+    } catch (ex) {
+      setErrMsg(ex.message || 'Failed to update scholar status.');
+    }
   };
 
   const openAddScholar = () => {
     setEditSchId(null);
+    setSchErr('');
     setSchNameF(''); setSchRegF(''); setSchDeptF(user.department || '');
     setSchCatF('Full-time'); setSchYearF(2026); setSchStatF('Ongoing');
     setSchModalOpen(true);
@@ -115,6 +137,7 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
 
   const openEditScholar = (sc) => {
     setEditSchId(sc.id);
+    setSchErr('');
     setSchNameF(sc.scholar_name || '');
     setSchRegF(sc.register_number || '');
     setSchDeptF(sc.department || user.department || '');
@@ -126,6 +149,8 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
 
   const handleSaveSupScholar = async (e) => {
     e.preventDefault();
+    setSchErr('');
+    setErrMsg('');
     const payload = {
       scholar_name: schNameF.trim(),
       register_number: schRegF.trim() || null,
@@ -136,15 +161,19 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
       year_of_enrollment: Number(schYearF) || 2026,
       current_status: schStatF.trim() || 'Ongoing',
     };
-    if (editSchId) {
-      await apiSupUpdateScholar(editSchId, payload);
-      setMsg(`Updated scholar "${payload.scholar_name}" across all tables.`);
-    } else {
-      await apiSupCreateScholar(payload);
-      setMsg(`Added scholar "${payload.scholar_name}".`);
+    try {
+      if (editSchId) {
+        await apiSupUpdateScholar(editSchId, payload);
+        setMsg(`Updated scholar "${payload.scholar_name}" across all tables.`);
+      } else {
+        await apiSupCreateScholar(payload);
+        setMsg(`Added scholar "${payload.scholar_name}".`);
+      }
+      setSchModalOpen(false);
+      if (onRefreshData) onRefreshData();
+    } catch (ex) {
+      setSchErr(ex.message || 'Failed to save scholar.');
     }
-    setSchModalOpen(false);
-    if (onRefreshData) onRefreshData();
   };
 
   const handleDeleteSupScholar = (sc) => {
@@ -154,13 +183,20 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
   const confirmDeleteSupScholar = async () => {
     if (!deleteScholarTarget) return;
     const sc = deleteScholarTarget;
-    setDeleteScholarTarget(null);
-    await apiSupDeleteScholar(sc.id);
-    setMsg(`Deleted scholar "${sc.scholar_name}".`);
-    if (onRefreshData) onRefreshData();
+    setErrMsg('');
+    try {
+      await apiSupDeleteScholar(sc.id);
+      setDeleteScholarTarget(null);
+      setMsg(`Deleted scholar "${sc.scholar_name}".`);
+      if (onRefreshData) onRefreshData();
+    } catch (ex) {
+      setDeleteScholarTarget(null);
+      setErrMsg(ex.message || 'Failed to delete scholar.');
+    }
   };
 
   const handleSaveForm = async (payload) => {
+    setErrMsg('');
     const trail = (payload.report_data?.auditTrail || []);
     const isDaily = isDailyReport(payload);
     if (payload.status === 'SUBMITTED_TO_SUPERVISOR') {
@@ -174,23 +210,45 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
       });
     }
     payload.report_data = { ...(payload.report_data || {}), auditTrail: trail };
-    await apiSaveReport(payload);
-    setCreatingNew(false);
-    setCreatingNewDaily(false);
-    setEditingReport(null);
-    setMsg(
-      payload.status === 'DRAFT'
-        ? 'Draft saved!'
-        : isDaily
-        ? 'Daily report submitted to Supervisor!'
-        : 'Monthly report submitted to Supervisor!'
-    );
-    await load();
+    try {
+      await apiSaveReport(payload);
+      setCreatingNew(false);
+      setCreatingNewDaily(false);
+      setEditingReport(null);
+      setMsg(
+        payload.status === 'DRAFT'
+          ? 'Draft saved!'
+          : isDaily
+          ? 'Daily report submitted to Supervisor!'
+          : 'Monthly report submitted to Supervisor!'
+      );
+      await load();
+    } catch (ex) {
+      setErrMsg(ex.message || 'Failed to save report.');
+    }
   };
 
   const openPdf = (dataUrl) => {
-    const win = window.open();
-    if (win) win.document.write(`<iframe src="${dataUrl}" style="width:100%;height:100%;border:none;"></iframe>`);
+    if (!dataUrl) return;
+    try {
+      const [meta, b64] = dataUrl.split(',');
+      const mime = (meta.match(/data:([^;]+)/) || [])[1] || 'application/pdf';
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: mime });
+      const blobUrl = URL.createObjectURL(blob);
+      const win = window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      if (win) return;
+    } catch {
+      // Fallback below
+    }
+    const win = window.open('', '_blank');
+    if (win) {
+      win.document.write(`<iframe src="${dataUrl}" style="width:100%;height:100%;border:none;"></iframe>`);
+      win.document.close();
+    }
   };
 
   const escHtml = (val) =>
@@ -247,13 +305,26 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
       <center><h2>SRM INSTITUTE OF SCIENCE AND TECHNOLOGY</h2><p>Monthly Report Cum Fellowship Claim Form — <b>${escHtml(r.month_year)}</b> (${escHtml(r.period || '')}) | Status: <b>${escHtml(r.status)}</b></p></center>
       <div class="bar">A. SCHOLAR DETAILS</div>
       <table>
-        <tr><td><b>Scholar Name</b></td><td>${escHtml(r.scholar_name)}</td><td><b>Register No</b></td><td>${escHtml(r.register_number || '—')}</td></tr>
+        <tr><td style="width:22%"><b>Scholar Name</b></td><td style="width:28%">${escHtml(r.scholar_name)}</td><td style="width:22%"><b>Register No</b></td><td style="width:28%">${escHtml(r.register_number || '—')}</td></tr>
+        <tr><td><b>Expansion of Initial</b></td><td>${escHtml(rd.expansion || '—')}</td><td><b>Date of PhD Registration</b></td><td>${escHtml(rd.regDate || '—')}</td></tr>
         <tr><td><b>Supervisor</b></td><td>${escHtml(r.supervisor_name || '—')}</td><td><b>Department</b></td><td>${escHtml(r.department || '—')}</td></tr>
         <tr><td><b>PhD Title</b></td><td colspan="3">${escHtml(rd.phdTitle || '—')}</td></tr>
+        <tr><td><b>Funded Project / JRF / SRF?</b></td><td>${escHtml(rd.fundedYn || 'NO')}</td><td><b>Funding Agency / Project Title</b></td><td>${escHtml(rd.fundedDetails || '—')}</td></tr>
+      </table>
+      <div class="bar">B. COURSE WORK &amp; PUBLICATION DETAILS</div>
+      <table>
+        <tr><td style="width:25%"><b>Coursework Allotted</b></td><td style="width:25%">${escHtml(rd.cwAllotted ?? 4)}</td><td style="width:25%"><b>Coursework Completed</b></td><td style="width:25%">${escHtml(rd.cwCompleted ?? 0)}</td></tr>
+        <tr><td><b>Comprehensive Viva Completed?</b></td><td>${escHtml(rd.vivaYn || 'NO')}</td><td><b>Viva Date</b></td><td>${escHtml(rd.vivaDate || '—')}</td></tr>
+        <tr><td><b>Scopus ID</b></td><td>${escHtml(rd.scopusId || '—')}</td><td><b>ORCID ID</b></td><td>${escHtml(rd.orcidId || '—')}</td></tr>
+        <tr><td><b>Scopus linked to ORCID?</b></td><td>${escHtml(rd.scopusLinked || 'YES')}</td><td><b>Conference Publications</b></td><td>${escHtml(rd.confPubsCount ?? 0)}</td></tr>
+        <tr><td><b>Journal Pubs (Scopus / WoS / SCI / Others)</b></td><td colspan="3">Scopus: <b>${escHtml(rd.jScopus ?? 0)}</b> &nbsp;|&nbsp; WoS: <b>${escHtml(rd.jWos ?? 0)}</b> &nbsp;|&nbsp; SCI: <b>${escHtml(rd.jSci ?? 0)}</b> &nbsp;|&nbsp; Others: <b>${escHtml(rd.jOthers ?? 0)}</b></td></tr>
+        <tr><td><b>Non-Indexed Pubs</b></td><td>${escHtml(rd.nonIndexed ?? 0)}</td><td><b>Probable Thesis Submission</b></td><td>${escHtml(rd.thesisDate || '—')}</td></tr>
       </table>
       <div class="bar">C. FELLOWSHIP &amp; WORK PROGRESS</div>
       <table>
-        <tr><td><b>Fellowship</b></td><td>Rs. ${escHtml(rd.fellowshipAmt || '31,000')}</td></tr>
+        <tr><td style="width:30%"><b>Fellowship per Month</b></td><td>Rs. ${escHtml(rd.fellowshipAmt || '31,000')}</td></tr>
+        <tr><td><b>Fellowship Received From</b></td><td>${escHtml(rd.fellowshipFrom || '—')}</td></tr>
+        <tr><td><b>Was Fellowship Revised?</b></td><td>${escHtml(rd.fellowshipRevised || 'NO')}${rd.revisedAmt ? ` (${escHtml(rd.revisedAmt)})` : ''}</td></tr>
         <tr><td><b>Research Progress</b></td><td>${escHtml(rd.researchProgress || '—')}</td></tr>
         <tr><td><b>Academic Workload</b></td><td>${escHtml(rd.academicWorkloadText || '—')}</td></tr>
         <tr><td><b>Specific Outcomes</b></td><td>${escHtml(rd.specificOutcomes || '—')}</td></tr>
@@ -272,25 +343,31 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
 
   if (creatingNewDaily || (editingReport && isDailyReport(editingReport))) {
     return (
-      <DailyReportForm
-        user={user}
-        scholarRecord={myScholarRecord}
-        initialReport={editingReport}
-        onBack={() => { setCreatingNewDaily(false); setEditingReport(null); }}
-        onSave={handleSaveForm}
-      />
+      <Box>
+        {errMsg && <Alert severity="error" sx={{ maxWidth: 1050, mx: 'auto', mb: 2 }} onClose={() => setErrMsg('')}>{errMsg}</Alert>}
+        <DailyReportForm
+          user={user}
+          scholarRecord={myScholarRecord}
+          initialReport={editingReport}
+          onBack={() => { setErrMsg(''); setCreatingNewDaily(false); setEditingReport(null); }}
+          onSave={handleSaveForm}
+        />
+      </Box>
     );
   }
 
   if (creatingNew || editingReport) {
     return (
-      <MonthlyReportForm
-        user={user}
-        scholarRecord={myScholarRecord}
-        initialReport={editingReport}
-        onBack={() => { setCreatingNew(false); setEditingReport(null); }}
-        onSave={handleSaveForm}
-      />
+      <Box>
+        {errMsg && <Alert severity="error" sx={{ maxWidth: 1050, mx: 'auto', mb: 2 }} onClose={() => setErrMsg('')}>{errMsg}</Alert>}
+        <MonthlyReportForm
+          user={user}
+          scholarRecord={myScholarRecord}
+          initialReport={editingReport}
+          onBack={() => { setErrMsg(''); setCreatingNew(false); setEditingReport(null); }}
+          onSave={handleSaveForm}
+        />
+      </Box>
     );
   }
 
@@ -307,6 +384,7 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
     ];
 
     const handleDecision = async (nextSt, actionDesc) => {
+      setErrMsg('');
       const newTrail = [
         ...trail,
         {
@@ -318,11 +396,15 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
           at: new Date().toLocaleString(),
         },
       ];
-      await apiSaveReport({ ...reviewReport, status: nextSt, report_data: { ...rd, auditTrail: newTrail } });
-      await load();
-      setReviewReport(null);
-      setRemarks('');
-      setMsg(`Report updated to ${nextSt}.`);
+      try {
+        await apiSaveReport({ ...reviewReport, status: nextSt, report_data: { ...rd, auditTrail: newTrail } });
+        await load();
+        setReviewReport(null);
+        setRemarks('');
+        setMsg(`Report updated to ${nextSt}.`);
+      } catch (ex) {
+        setErrMsg(ex.message || 'Failed to update report status.');
+      }
     };
 
     const Bar = ({ t }) => <Box sx={{ bgcolor: '#0284c7', color: '#fff', px: 2, py: 0.8, fontWeight: 700, fontSize: 13, mt: 2 }}>{t}</Box>;
@@ -330,8 +412,9 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
 
     return (
       <Box sx={{ maxWidth: 1050, mx: 'auto', pb: 5 }}>
+        {errMsg && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErrMsg('')}>{errMsg}</Alert>}
         <Paper elevation={0} sx={{ p: 1.5, mb: 2, border: '1px solid #e2e8f0', borderRadius: 2, display: 'flex', alignItems: 'center', gap: 2 }}>
-          <Button startIcon={<ArrowBackIcon />} variant="outlined" size="small" onClick={() => setReviewReport(null)}>Back</Button>
+          <Button startIcon={<ArrowBackIcon />} variant="outlined" size="small" onClick={() => { setErrMsg(''); setReviewReport(null); }}>Back</Button>
           <Typography variant="body2"><b>{reviewReport.scholar_name}</b> — {reviewReport.month_year}</Typography>
           <Chip label={reviewReport.status} size="small" color={reviewReport.status === 'VERIFIED' ? 'success' : 'warning'} />
           {reviewReport.status === 'VERIFIED' && (
@@ -413,10 +496,13 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
           <Table size="small" sx={{ border: '1px solid #e2e8f0' }}>
             <TableBody>
               <TableRow><TableCell sx={{ width: '35%', fontWeight: 600 }}>1. Name of Research Scholar</TableCell><TableCell>{reviewReport.scholar_name}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>2. Expansion of Initial</TableCell><TableCell>{rd.expansion || '—'}</TableCell></TableRow>
               <TableRow><TableCell sx={{ fontWeight: 600 }}>3. Date of PhD Registration</TableCell><TableCell>{rd.regDate || '—'}</TableCell></TableRow>
               <TableRow><TableCell sx={{ fontWeight: 600 }}>4. Supervisor</TableCell><TableCell>{reviewReport.supervisor_name || '—'}</TableCell></TableRow>
               <TableRow><TableCell sx={{ fontWeight: 600 }}>5. Department</TableCell><TableCell>{reviewReport.department || '—'}</TableCell></TableRow>
               <TableRow><TableCell sx={{ fontWeight: 600 }}>6. Title of PhD Work</TableCell><TableCell>{rd.phdTitle || '—'}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>7. Funded Project / JRF / SRF?</TableCell><TableCell>{rd.fundedYn || 'NO'}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>7A. Funding Agency / Project Title</TableCell><TableCell>{rd.fundedDetails || '—'}</TableCell></TableRow>
             </TableBody>
           </Table>
 
@@ -424,8 +510,13 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
           <Table size="small" sx={{ border: '1px solid #e2e8f0' }}>
             <TableBody>
               <TableRow><TableCell sx={{ width: '35%', fontWeight: 600 }}>8. Coursework Allotted / Completed</TableCell><TableCell>{rd.cwAllotted ?? 4} / {rd.cwCompleted ?? 0}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>10. Comprehensive Viva Completed?</TableCell><TableCell>{rd.vivaYn || 'NO'}{rd.vivaDate ? ` (${rd.vivaDate})` : ''}</TableCell></TableRow>
               <TableRow><TableCell sx={{ fontWeight: 600 }}>11. Scopus ID / ORCID ID</TableCell><TableCell>{rd.scopusId || '—'} / {rd.orcidId || '—'}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>13. Scopus linked to ORCID?</TableCell><TableCell>{rd.scopusLinked || 'YES'}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>14. Conference Publications</TableCell><TableCell>{rd.confPubsCount ?? 0}</TableCell></TableRow>
               <TableRow><TableCell sx={{ fontWeight: 600 }}>15. Journal Pubs (Scopus/WoS/SCI/Others)</TableCell><TableCell>{rd.jScopus ?? 0} / {rd.jWos ?? 0} / {rd.jSci ?? 0} / {rd.jOthers ?? 0}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>16. Non-Indexed Pubs</TableCell><TableCell>{rd.nonIndexed ?? 0}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>17. Probable Thesis Submission Month/Year</TableCell><TableCell>{rd.thesisDate || '—'}</TableCell></TableRow>
             </TableBody>
           </Table>
 
@@ -433,6 +524,8 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
           <Table size="small" sx={{ border: '1px solid #e2e8f0' }}>
             <TableBody>
               <TableRow><TableCell sx={{ width: '35%', fontWeight: 600 }}>18. Fellowship per Month</TableCell><TableCell>₹{rd.fellowshipAmt || '31,000'}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>19. Fellowship Received From</TableCell><TableCell>{rd.fellowshipFrom || '—'}</TableCell></TableRow>
+              <TableRow><TableCell sx={{ fontWeight: 600 }}>20. Was Fellowship Revised?</TableCell><TableCell>{rd.fellowshipRevised || 'NO'}{rd.revisedAmt ? ` (${rd.revisedAmt})` : ''}</TableCell></TableRow>
               <TableRow><TableCell sx={{ fontWeight: 600 }}>21A. Research Progress</TableCell><TableCell>{rd.researchProgress || rd.work_summary || '—'}</TableCell></TableRow>
               <TableRow><TableCell sx={{ fontWeight: 600 }}>21B. Academic Workload</TableCell><TableCell>{rd.academicWorkloadText || '—'}</TableCell></TableRow>
               <TableRow><TableCell sx={{ fontWeight: 600 }}>22. Specific Outcomes</TableCell><TableCell>{rd.specificOutcomes || '—'}</TableCell></TableRow>
@@ -619,6 +712,10 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
   const latestVerified = user.role === 'scholar'
     ? reports.find((r) => (r.scholar_name === user.name || (Boolean(user.registerNumber) && r.register_number === user.registerNumber)) && r.status === 'VERIFIED' && (tab === 1 ? isDailyReport(r) : !isDailyReport(r)))
     : null;
+  const hasVerifiedDaily = user.role === 'scholar'
+    && reports.some((r) => (r.scholar_name === user.name || (Boolean(user.registerNumber) && r.register_number === user.registerNumber)) && r.status === 'VERIFIED' && isDailyReport(r));
+  const supDeptOptions = user.group === 'E&T' ? ENT_DEPTS : user.group === 'Management' ? MGMT_DEPTS : user.group === 'B.Arch' ? ['Architecture'] : FLABS_DEPTS;
+  const effectiveSupDepts = schDeptF && !supDeptOptions.includes(schDeptF) ? [schDeptF, ...supDeptOptions] : supDeptOptions;
 
   return (
     <Box>
@@ -739,9 +836,15 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
             <DialogTitle fontWeight={700}>{editSchId ? 'Edit Scholar Details' : 'Add New Scholar'}</DialogTitle>
             <form onSubmit={handleSaveSupScholar}>
               <DialogContent dividers>
+                {schErr && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setSchErr('')}>{schErr}</Alert>}
                 <TextField fullWidth size="small" label="Scholar Name *" required value={schNameF} onChange={(e) => setSchNameF(e.target.value)} sx={{ mb: 2 }} />
                 <TextField fullWidth size="small" label="Registration Number" value={schRegF} onChange={(e) => setSchRegF(e.target.value)} sx={{ mb: 2 }} />
-                <TextField fullWidth size="small" label="Department *" required value={schDeptF} onChange={(e) => setSchDeptF(e.target.value)} sx={{ mb: 2 }} />
+                <FormControl fullWidth size="small" required sx={{ mb: 2 }}>
+                  <InputLabel>Department *</InputLabel>
+                  <Select value={schDeptF} label="Department *" onChange={(e) => setSchDeptF(e.target.value)}>
+                    {effectiveSupDepts.map((d) => <MenuItem key={d} value={d}>{d}</MenuItem>)}
+                  </Select>
+                </FormControl>
                 <Grid container spacing={2} sx={{ mb: 2 }}>
                   <Grid size={6}>
                     <FormControl fullWidth size="small">
@@ -779,12 +882,20 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
         </>
       )}
 
+      {errMsg && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setErrMsg('')}>{errMsg}</Alert>}
       {msg && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setMsg('')}>{msg}</Alert>}
 
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
         <Tabs value={tab} onChange={(_, v) => setTab(v)}>
           <Tab label="Monthly Claim Form Submissions" />
-          <Tab label="Daily Reports" />
+          <Tab
+            label={
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                <span>Daily Reports</span>
+                {hasVerifiedDaily && <Chip label="Verified" size="small" color="success" sx={{ height: 18, fontSize: '0.68rem', fontWeight: 700 }} />}
+              </Box>
+            }
+          />
         </Tabs>
         {user.role === 'scholar' && (
           tab === 0 ? (
