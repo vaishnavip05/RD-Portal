@@ -61,7 +61,7 @@ export default function App() {
       if (user.role === 'scholar' || user.role === 'supervisor') setSection('scholar-reports');
       else if (user.role === 'super_admin') setSection('user-management');
       else setSection('home');
-      apiFetchDashboardAll().then(setData).catch(console.error);
+      apiFetchDashboardAll().then(setData).catch(() => {});
     }
   }, [user?.id, user?.role]);
 

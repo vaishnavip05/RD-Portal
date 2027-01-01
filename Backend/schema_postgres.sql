@@ -196,3 +196,9 @@ CREATE TABLE IF NOT EXISTS public.portal_user_roles (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(user_id, role, institution_group, department)
 );
+
+CREATE INDEX IF NOT EXISTS idx_monthly_reports_scope_status
+    ON public.monthly_reports (business_unit, department, status);
+
+CREATE INDEX IF NOT EXISTS idx_publications_bu_year
+    ON public.publications (business_unit, year);

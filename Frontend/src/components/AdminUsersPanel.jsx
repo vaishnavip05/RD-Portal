@@ -276,7 +276,7 @@ export default function AdminUsersPanel({ supervisors = [], scholars = [], onRef
                   fullWidth
                   size="small"
                   type="password"
-                  label={editId ? 'Reset Password (optional)' : 'Initial Password (default: 123456)'}
+                  label={editId ? 'Reset Password (optional)' : 'Initial Password (optional)'}
                   value={userPassword}
                   onChange={(e) => setUserPassword(e.target.value)}
                 />

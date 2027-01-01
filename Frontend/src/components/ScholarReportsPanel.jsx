@@ -229,7 +229,7 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
   };
 
   const openPdf = (dataUrl) => {
-    if (!dataUrl) return;
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:application/pdf;base64,')) return;
     try {
       const [meta, b64] = dataUrl.split(',');
       const mime = (meta.match(/data:([^;]+)/) || [])[1] || 'application/pdf';
@@ -246,7 +246,8 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
     }
     const win = window.open('', '_blank');
     if (win) {
-      win.document.write(`<iframe src="${dataUrl}" style="width:100%;height:100%;border:none;"></iframe>`);
+      win.opener = null;
+      win.document.write(`<iframe src="${escHtml(dataUrl)}" style="width:100%;height:100%;border:none;"></iframe>`);
       win.document.close();
     }
   };
@@ -272,6 +273,7 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
     };
     const win = window.open('', '_blank');
     if (!win) return;
+    win.opener = null;
     if (isDailyReport(r)) {
       win.document.write(`
         <html><head><title>Daily Report - ${escHtml(r.scholar_name)}</title>
@@ -900,11 +902,11 @@ export default function ScholarReportsPanel({ user, scholars = [], statuses = []
         {user.role === 'scholar' && (
           tab === 0 ? (
             <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreatingNew(true)} sx={{ bgcolor: '#0284c7' }}>
-              + Create Monthly Report
+              Create Monthly Report
             </Button>
           ) : (
             <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreatingNewDaily(true)} sx={{ bgcolor: '#0284c7' }}>
-              + Create Daily Report
+              Create Daily Report
             </Button>
           )
         )}
